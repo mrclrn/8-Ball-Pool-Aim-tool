@@ -2,7 +2,7 @@
 
 A transparent aiming overlay for pool, plus an optional local scan for **8 Ball Pool** mirrored with scrcpy.
 
-Press **Space**. The overlay hides for a moment, reads the mirror on this PC, fits the table to the **six pockets** (felt colour does not matter), finds the cue ball, reads solids or stripes from the ball icons under your name, and draws up to **three** shots.
+Press **T** and click the four corner pockets. **Space** then reads the mirror on this PC, finds the cue ball, reads solids or stripes from the ball icons under your name, and draws up to **three** shots.
 
 It does not click, inject into, or talk to the game. Nothing is sent off this computer.
 
@@ -12,7 +12,7 @@ It does not click, inject into, or talk to the game. Nothing is sent off this co
 
 | Before | Now |
 |---|---|
-| You drag the table and both ball markers by hand | **Space** places the table from the six pockets and puts **C** on the cue ball |
+| You drag the table and both ball markers by hand | **T** then four corner clicks set the table; **Space** puts **C** on the cue ball |
 | `1`–`6` send a ball to a pocket | `1` `2` `3` switch the three suggested shots. Pocket drop is **Shift+1**–**Shift+6** |
 | No screen reading | Scan reads the scrcpy window only, and only when you ask |
 | One object ball (`8`) | Suggestions use **your** balls: solids, stripes, or any numbered ball while the table is open. The 8 is suggested only after your group is gone |
@@ -42,7 +42,7 @@ Two windows: the phone mirror, and this overlay on top of it.
 That one command starts scrcpy when it is not already open, then the overlay. `.\Start-PoolAim.ps1` does the same thing.
 
 1. Put the game in landscape, windowed (not exclusive fullscreen).
-2. Press **T** to fit the table to the six pockets and draw the shot: a line from the cue ball through a crosshair, and pocket lines meeting just inside the target pocket.
+2. Press **T**, then click the four corner pockets (top-left, top-right, bottom-right, bottom-left). Press **Space** for a shot: a line from the cue ball through a crosshair, and pocket lines meeting just inside the target pocket.
 3. Press **1**, **2**, or **3** to switch shots. Press **Space** again after the balls move. Press **T** again if the table outline drifts.
 
 The overlay flashes away during the scan so its own white pocket rings are not mistaken for the holes.
@@ -58,7 +58,7 @@ The overlay flashes away during the scan so its own white pocket rings are not m
 
 | Action | Key |
 |---|---|
-| Center the overlay and the table on the mirror | `T` |
+| Cover the mirror, then click 4 corner pockets | `T` |
 | Suggest 3 shots | `Space` |
 | Suggested shot 1 / 2 / 3 | `1` `2` `3` |
 | Send the last-moved ball to a pocket | `Shift+1` … `Shift+6` |

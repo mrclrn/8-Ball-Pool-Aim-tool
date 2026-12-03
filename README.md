@@ -104,7 +104,7 @@ python aim.py --reset-config  # ignore the saved settings for this run
 .\.venv\Scripts\python.exe aim.py
 ```
 
-That starts scrcpy if it is not already open, then the overlay. Press **T** to fit the table to the six pockets, then **Space** for three shots. **1 / 2 / 3** switch shots. Shift the pocket keys to drop a ball on a pocket by hand. Your side and an optional window-title hint are in the settings menu.
+That starts scrcpy if it is not already open, then the overlay. Press **T** and click the four corner pockets (top-left, top-right, bottom-right, bottom-left), then **Space** for three shots. **1 / 2 / 3** switch shots. Shift the pocket keys to drop a ball on a pocket by hand. Your side and an optional window-title hint are in the settings menu.
 
 ## Controls
 
@@ -114,7 +114,7 @@ That starts scrcpy if it is not already open, then the overlay. Press **T** to f
 | Resize table (unlocked) | Drag the white grips |
 | Pick up / drop cue (C) or object (8) ball | Click it, move, click again |
 | Lock / unlock | `Enter` |
-| Center the table on the mirror | `T` |
+| Click the four corner pockets | `T` then four clicks |
 | Suggest 3 shots | `Space` |
 | Choose suggested shot | `1` `2` `3` |
 | Send last-moved ball to a pocket | `Shift+1`-`Shift+3` top row, `Shift+4`-`Shift+6` bottom |

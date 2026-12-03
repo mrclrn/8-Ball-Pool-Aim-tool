@@ -4,10 +4,11 @@ import pytest
 
 from pool_aim import geometry as g
 from pool_aim.vision.balls import Ball, classify_fracs
-from pool_aim.vision.capture import Frame
+from pool_aim.vision.capture import Frame, is_scrcpy_host, window_score
 from pool_aim.vision.hud import group_from_kinds
 from pool_aim.vision.shots import legal_balls, top_shots
 from pool_aim.vision.table import rect_from_pockets, select_pockets
+from pool_aim.vision.track import crop_patch, find_patch
 
 RECT = (0.0, 0.0, 400.0, 200.0)
 
@@ -55,6 +56,58 @@ def test_select_pockets_ignores_extra_dots_and_colourless_layout():
 def test_select_pockets_rejects_a_line_of_dots():
     blobs = [(i * 20.0, 10.0, 8.0) for i in range(8)]
     assert select_pockets(blobs) is None
+
+
+def test_window_score_skips_scrcpy_console():
+    assert window_score("scrcpy 4.0", "CASCADIA_HOSTING_WINDOW_CLASS") == 0
+    assert window_score("C:\\Users\\MarcLarin\\AppData\\ — scrcpy", "ConsoleWindowClass") == 0
+    assert window_score("Windows PowerShell", "ConsoleWindowClass") == 0
+
+
+def test_window_score_skips_cursor_even_if_title_says_scrcpy():
+    title = "view-only_scrcpy_269d9640.plan.md - 8-Ball-Pool-Aim-tool - Cursor"
+    assert window_score(title, "Chrome_WidgetWin_1") == 0
+    assert window_score(title, "Chrome_WidgetWin_1", "scrcpy") == 0
+    assert not is_scrcpy_host(title, "Chrome_WidgetWin_1")
+    assert is_scrcpy_host("SM-S711W", "SDL_app")
+
+
+def test_window_score_prefers_sdl_mirror_over_scrcpy_title():
+    sdl = window_score("SM-S711W", "SDL_app")
+    device = window_score("SM-S711W", "SomeClass")
+    named = window_score("scrcpy SM-S711W", "Qt5QWindowIcon")
+    assert sdl > device >= 80
+    assert sdl > named
+    assert window_score("SM-S711W", "SDL_app", "sm-s711") == 100
+
+
+def test_find_patch_follows_a_shifted_blob():
+    import numpy as np
+
+    canvas = np.zeros((200, 240, 3), dtype=np.uint8)
+    canvas[:] = (20, 90, 30)
+    canvas[40:70, 50:80] = (240, 240, 240)
+    patch = crop_patch(canvas, 65, 55, 32)
+    assert patch is not None
+    moved = np.zeros_like(canvas)
+    moved[:] = (20, 90, 30)
+    moved[88:118, 110:140] = (240, 240, 240)
+    found = find_patch(moved, patch, (65, 55), search=90)
+    assert found is not None
+    cx, cy, score = found
+    assert score >= 0.55
+    assert math.hypot(cx - 125, cy - 103) < 12
+
+
+def test_find_patch_rejects_unrelated_frame():
+    import numpy as np
+
+    canvas = np.zeros((120, 120, 3), dtype=np.uint8)
+    canvas[40:70, 40:70] = (200, 40, 40)
+    canvas[48:62, 48:62] = (240, 240, 240)
+    patch = crop_patch(canvas, 55, 55, 24)
+    other = np.random.RandomState(0).randint(0, 40, canvas.shape, dtype=np.uint8)
+    assert find_patch(other, patch, (55, 55), search=40) is None
 
 
 def test_frame_maps_physical_pixels_with_scale():

@@ -17,6 +17,19 @@ def dist(a: Point, b: Point) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+def rect_from_corners(tl: Point, tr: Point, br: Point, bl: Point) -> Rect:
+    """Axis-aligned playable rectangle from four corner pocket centres."""
+    left = (tl[0] + bl[0]) / 2.0
+    right = (tr[0] + br[0]) / 2.0
+    top = (tl[1] + tr[1]) / 2.0
+    bottom = (bl[1] + br[1]) / 2.0
+    if right < left:
+        left, right = right, left
+    if bottom < top:
+        top, bottom = bottom, top
+    return (left, top, right, bottom)
+
+
 def pocket_centers(rect: Rect) -> list[Point]:
     left, top, right, bottom = rect
     mid = (left + right) / 2

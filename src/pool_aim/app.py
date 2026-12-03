@@ -29,6 +29,16 @@ DEFAULT_FLAGS = {
     "animate": True,
     "snap": True,
 }
+CORNER_KEYS = ("tl", "tr", "br", "bl")
+TRACK_KEYS = (*CORNER_KEYS, "cue")
+PICK_LABELS = {
+    "tl": "top-left pocket",
+    "tr": "top-right pocket",
+    "br": "bottom-right pocket",
+    "bl": "bottom-left pocket",
+    "cue": "cue ball",
+}
+
 FLAG_LABELS = [
     ("lines", "Pocket lines"),
     ("single", "Single aim line"),
@@ -42,7 +52,7 @@ FLAG_LABELS = [
 SHORTCUTS = [
     ("Enter", "Lock / unlock the table"),
     ("Click ball", "Pick up, move, click again to drop"),
-    ("T", "Center the table on the mirror"),
+    ("T", "Snap mirror, then click 4 corners"),
     ("Space", "Suggest 3 shots"),
     ("1 - 3", "Choose a suggested shot"),
     ("Shift+1 - 6", "Send last-moved ball to a pocket"),
@@ -56,7 +66,7 @@ SHORTCUTS = [
     ("F11", "Cover the whole screen"),
     ("Ctrl+S / Ctrl+L", "Save / load settings"),
     ("F1  or  ?", "Show / hide this help"),
-    ("Esc", "Cancel carry, then quit"),
+    ("Esc", "Cancel pick or carry, then quit"),
 ]
 
 PANEL_QSS = """
@@ -162,6 +172,10 @@ class Overlay(QtWidgets.QWidget):
         self.suggestions: list = []
         self.suggestion_index = 0
         self.fitted = False
+        self.pick_target: str | None = None
+        self._pick_queue: list[str] = []
+        self.track_locks: dict[str, dict] = {}
+        self._track_lost = False
 
         self.reset_layout()
         self._build_grips()
@@ -186,6 +200,9 @@ class Overlay(QtWidgets.QWidget):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self.update)
         self._sync_timer()
+        self._track_timer = QtCore.QTimer(self)
+        self._track_timer.setInterval(1000)
+        self._track_timer.timeout.connect(self._tick_track)
         self.resize(1200, 800)
 
     # ---------------- State helpers -----------------
@@ -205,6 +222,10 @@ class Overlay(QtWidgets.QWidget):
         self.p2 = QtCore.QPointF(r.right() - r.width() * 0.25, r.center().y())
         self.marker = QtCore.QPointF(r.center())
         self.fitted = False
+        self.pick_target = None
+        self._pick_queue = []
+        self.track_locks = {}
+        self._stop_track()
         self.last_target = "p2"
         self._snap_active = False
         self._snap_endpoint = None
@@ -253,8 +274,11 @@ class Overlay(QtWidgets.QWidget):
             switch.blockSignals(True)
             switch.setChecked(self.vision_enabled)
             switch.blockSignals(False)
+        if not self.vision_enabled:
+            self._stop_track()
         if notify:
             self.toast("Vision: ON" if self.vision_enabled else "Vision: OFF")
+        self._refresh_track_status()
 
     def _style_side_buttons(self):
         if not hasattr(self, "_side_left"):
@@ -279,6 +303,24 @@ class Overlay(QtWidgets.QWidget):
     def _clear_suggestions(self):
         self.suggestions = []
         self.suggestion_index = 0
+
+    def _stop_track(self):
+        timer = getattr(self, "_track_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._refresh_track_status()
+
+    def _refresh_track_status(self):
+        label = getattr(self, "_track_status", None)
+        if label is None:
+            return
+        parts = []
+        for key in TRACK_KEYS:
+            mark = "✓" if key in self.track_locks else "·"
+            parts.append(f"{key.upper()}{mark}")
+        tracking = getattr(self, "_track_timer", None) is not None and self._track_timer.isActive()
+        extra = "tracking" if tracking else "pick 4 corners + cue"
+        label.setText("  ".join(parts) + f"  ·  {extra}")
 
     # ---------------- Panel -----------------
     def _build_panel(self):
@@ -377,14 +419,24 @@ class Overlay(QtWidgets.QWidget):
         self._title_hint.editingFinished.connect(self._on_title_hint)
         v.addWidget(self._title_hint)
 
-        center_btn = QtWidgets.QPushButton("Center (T)")
-        center_btn.clicked.connect(self.center_on_mirror)
-        v.addWidget(center_btn)
+        v.addWidget(QtWidgets.QLabel("Pick to track"))
+        pick_row = QtWidgets.QHBoxLayout()
+        pick_row.setSpacing(4)
+        for key, label in (("tl", "TL"), ("tr", "TR"), ("br", "BR"), ("bl", "BL"), ("cue", "Cue")):
+            b = QtWidgets.QPushButton(label)
+            b.clicked.connect(lambda _=False, k=key: self._on_pick_button(k))
+            pick_row.addWidget(b)
+        v.addLayout(pick_row)
+        self._track_status = QtWidgets.QLabel("")
+        self._track_status.setObjectName("muted")
+        self._track_status.setWordWrap(True)
+        v.addWidget(self._track_status)
+        self._refresh_track_status()
         scan_btn = QtWidgets.QPushButton("Shots (Space)")
         scan_btn.clicked.connect(self.suggest_shots)
         v.addWidget(scan_btn)
 
-        note = QtWidgets.QLabel("Vision reads the mirror locally · no network")
+        note = QtWidgets.QLabel("Play on the phone · PC mouse is for this overlay only")
         note.setObjectName("muted")
         note.setWordWrap(True)
         v.addWidget(note)
@@ -608,6 +660,8 @@ class Overlay(QtWidgets.QWidget):
     def paint_scene(self, painter: QtGui.QPainter):
         thick = self.line_thickness
         pen_main = QtGui.QPen(self.color_universal, thick, cap=QtCore.Qt.RoundCap)
+        # 1/255 alpha so Windows hit-tests empty pixels instead of clicking through to scrcpy.
+        painter.fillRect(self.rect(), QtGui.QColor(0, 0, 0, 1))
 
         # Table outline
         painter.setPen(self.border_pen)
@@ -722,11 +776,31 @@ class Overlay(QtWidgets.QWidget):
                     2,
                 )
 
+        if self.track_locks or self.pick_target:
+            self._paint_track_locks(painter)
         if self.flags["hud"]:
             self._paint_hud(painter, info, segments, snapped)
         self._paint_toasts(painter)
         if self.show_help:
             self._paint_help(painter)
+
+    def _paint_track_locks(self, painter: QtGui.QPainter):
+        """Crosshairs on locked corners and the cue sample."""
+        pen = QtGui.QPen(self.color_universal, 2, cap=QtCore.Qt.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(QtCore.Qt.NoBrush)
+        font = QtGui.QFont(self.font())
+        font.setPointSizeF(9.0)
+        font.setBold(True)
+        painter.setFont(font)
+        for key, lock in self.track_locks.items():
+            pt = lock.get("local")
+            if pt is None:
+                continue
+            arm = 14.0
+            painter.drawLine(QtCore.QPointF(pt.x() - arm, pt.y()), QtCore.QPointF(pt.x() + arm, pt.y()))
+            painter.drawLine(QtCore.QPointF(pt.x(), pt.y() - arm), QtCore.QPointF(pt.x(), pt.y() + arm))
+            painter.drawText(QtCore.QRectF(pt.x() + 10, pt.y() - 18, 36, 16), QtCore.Qt.AlignLeft, key.upper())
 
     def _paint_crosshair_aim(self, painter, cue, ghost, obj):
         """Solid line from the cue through a crosshair ghost, a short way past the object ball."""
@@ -905,6 +979,8 @@ class Overlay(QtWidgets.QWidget):
         if k == QtCore.Qt.Key_Escape:
             if self.show_help:
                 self.toggle_help()
+            elif self.pick_target is not None:
+                self._cancel_pick()
             elif self.carrying is not None:
                 self.carrying = None
                 self.update()
@@ -947,6 +1023,10 @@ class Overlay(QtWidgets.QWidget):
         pos = self._event_pos(e)
         left = e.button() == QtCore.Qt.LeftButton
 
+        if self.pick_target is not None and left:
+            self._commit_pick(pos)
+            return
+
         if self.carrying is not None and left:
             self._place(self.carrying, pos)
             self.carrying = None
@@ -983,6 +1063,9 @@ class Overlay(QtWidgets.QWidget):
 
     def mouseMoveEvent(self, e: QtGui.QMouseEvent):
         pos = self._event_pos(e)
+
+        if self.pick_target is not None:
+            return
 
         if self.carrying is not None:
             self._place(self.carrying, pos - self.carry_offset)
@@ -1099,37 +1182,144 @@ class Overlay(QtWidgets.QWidget):
                 self.setFocus()
 
     def center_on_mirror(self):
-        """Cover the mirror window and fit the table rectangle to the six pockets."""
+        """Snap onto the mirror, then pick the four corners in order."""
+        frame = self._live_frame()
+        if frame is None:
+            return
+        self._snap_overlay_to_frame(frame)
+        self._pick_queue = list(CORNER_KEYS)
+        self._arm_pick("tl")
 
-        def apply(frame):
-            from pool_aim.vision.scanlog import record
-            from pool_aim.vision.table import detect_table
+    def _snap_overlay_to_frame(self, frame):
+        scale = frame.scale if frame.scale else 1.0
+        width = max(120, int(round(frame.bgr.shape[1] / scale)))
+        height = max(80, int(round(frame.bgr.shape[0] / scale)))
+        self.setGeometry(int(round(frame.origin_x)), int(round(frame.origin_y)), width, height)
+        QtWidgets.QApplication.processEvents()
 
-            found = detect_table(frame.bgr)
+    def _live_frame(self, quiet: bool = False):
+        if not self.vision_enabled:
+            if not quiet:
+                self.toast("Vision is off")
+            return None
+        try:
+            from pool_aim.vision.capture import CaptureError, grab_hwnd
+        except ImportError:
+            if not quiet:
+                self.toast("Vision needs opencv and numpy")
+            return None
+        scale = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        try:
+            return grab_hwnd(self.window_title_hint, scale)
+        except CaptureError as ex:
+            if not quiet:
+                self.toast(str(ex))
+            return None
+
+    def _on_pick_button(self, key: str):
+        self._pick_queue = []
+        self._arm_pick(key)
+
+    def _arm_pick(self, key: str):
+        if key not in TRACK_KEYS:
+            return
+        if not self.vision_enabled:
+            self.toast("Vision is off")
+            return
+        self.pick_target = key
+        self.carrying = None
+        self.dragging_handle = None
+        self.toast(f"Click {PICK_LABELS[key]}")
+        self.update()
+
+    def _cancel_pick(self):
+        self.pick_target = None
+        self._pick_queue = []
+        self.toast("Pick cancelled")
+        self.update()
+
+    def _commit_pick(self, pos: QtCore.QPointF):
+        key = self.pick_target
+        if key is None:
+            return
+        from pool_aim.vision.track import crop_patch
+
+        frame = self._live_frame()
+        if frame is None:
+            return
+        ix, iy = self._local_to_image(frame, pos.x(), pos.y())
+        patch = crop_patch(frame.bgr, ix, iy)
+        if patch is None:
+            self.toast("Could not sample that click")
+            return
+        self.track_locks[key] = {"image_xy": (ix, iy), "local": QtCore.QPointF(pos), "patch": patch}
+        if key == "cue":
+            self.p1 = QtCore.QPointF(pos)
+            self.last_target = "p1"
+        self._apply_tracked_corners(notify=True)
+        self.pick_target = None
+        self._clear_suggestions()
+        self._track_lost = False
+        if self._pick_queue:
+            if key in self._pick_queue:
+                self._pick_queue = [item for item in self._pick_queue if item != key]
+            if self._pick_queue:
+                self._arm_pick(self._pick_queue[0])
+            else:
+                self.toast("Corners set · pick Cue to track")
+        else:
+            self.toast(f"{PICK_LABELS[key]} locked")
+        self._maybe_start_track()
+        self._refresh_track_status()
+        self.update()
+
+    def _apply_tracked_corners(self, notify: bool = False):
+        if any(name not in self.track_locks for name in CORNER_KEYS):
+            return
+        points = {name: _xy(self.track_locks[name]["local"]) for name in CORNER_KEYS}
+        left, top, right, bottom = geometry.rect_from_corners(points["tl"], points["tr"], points["br"], points["bl"])
+        if right - left < 40 or bottom - top < 40:
+            if notify:
+                self.toast("Corners too close")
+            return
+        self.table_rect = QtCore.QRectF(left, top, right - left, bottom - top)
+        self._normalize_rect()
+        self._keep_points_inside()
+        self.fitted = True
+
+    def _maybe_start_track(self):
+        if not self.vision_enabled:
+            return
+        if any(key not in self.track_locks for key in TRACK_KEYS):
+            return
+        if not self._track_timer.isActive():
+            self._track_timer.start()
+            self.toast("Tracking every second")
+        self._refresh_track_status()
+
+    def _tick_track(self):
+        from pool_aim.vision.track import find_patch
+
+        frame = self._live_frame(quiet=True)
+        if frame is None:
+            self._stop_track()
+            if not self._track_lost:
+                self._track_lost = True
+                self.toast("Lost the mirror · tracking stopped")
+            return
+        self._track_lost = False
+        for key, lock in list(self.track_locks.items()):
+            found = find_patch(frame.bgr, lock["patch"], lock["image_xy"])
             if found is None:
-                record("T", "no_pockets", frame.bgr, f"image={frame.bgr.shape[1]}x{frame.bgr.shape[0]}")
-                self.toast("Could not see 6 pockets · no_pockets")
-                self.update()
-                return
-            scale = frame.scale if frame.scale else 1.0
-            width = max(120, int(round(frame.bgr.shape[1] / scale)))
-            height = max(80, int(round(frame.bgr.shape[0] / scale)))
-            self.setGeometry(int(round(frame.origin_x)), int(round(frame.origin_y)), width, height)
-            QtWidgets.QApplication.processEvents()
-            # Map by the window we actually got, so a DPI scale cannot slide the box off the pockets.
-            scale_x = frame.bgr.shape[1] / max(1, self.width())
-            scale_y = frame.bgr.shape[0] / max(1, self.height())
-            x0, y0 = found[0] / scale_x, found[1] / scale_y
-            x1, y1 = found[2] / scale_x, found[3] / scale_y
-            self.table_rect = QtCore.QRectF(x0, y0, x1 - x0, y1 - y0).normalized()
-            self._normalize_rect()
-            self.fitted = True
-            self._clear_suggestions()
-            code, text = self._fill_shots(frame, "T")
-            self.toast(text if code == "shots" else f"{text} · {code}")
-            self.update()
-
-        self._capture("T", apply)
+                continue
+            cx, cy, _score = found
+            lock["image_xy"] = (cx, cy)
+            lx, ly = self._image_to_local(frame, cx, cy)
+            lock["local"] = QtCore.QPointF(lx, ly)
+            if key == "cue":
+                self.p1 = QtCore.QPointF(lx, ly)
+        self._apply_tracked_corners()
+        self.update()
 
     def suggest_shots(self):
         """Rank three shots for the balls inside the current table rectangle."""
@@ -1155,7 +1345,7 @@ class Overlay(QtWidgets.QWidget):
         if right - left < 40 or bottom - top < 40 or right < 0 or bottom < 0 or left > width or top > height:
             self._clear_suggestions()
             record(action, "need_center", frame.bgr, size)
-            return "need_center", "Press T to center the table"
+            return "need_center", "Press T and click 4 corners"
         balls = detect_balls(frame.bgr, image_rect)
         group = read_group(frame.bgr, image_rect, self.player_side)
         frame_scale = frame.scale if frame.scale else 1.0
@@ -1291,7 +1481,7 @@ def main(argv=None) -> None:
     if mirror_note and mirror_note != "started":
         w.toast(mirror_note)
     else:
-        w.toast("Press T to center, then Space for shots")
+        w.toast("Mirror is view-only · play on the phone")
     sys.exit(app.exec_())
 
 
