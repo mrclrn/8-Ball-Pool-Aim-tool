@@ -64,6 +64,18 @@ def test_env_override(monkeypatch, tmp_path):
     assert config.default_config_path() == tmp_path / "x.json"
 
 
+def test_vision_settings_roundtrip(tmp_path):
+    p = tmp_path / "c.json"
+    config.save(
+        {"player_side": "right", "vision_enabled": False, "window_title_hint": "SM-S711W", "player_side_bad": "up"},
+        p,
+    )
+    out = config.load(p)
+    assert out["player_side"] == "right"
+    assert out["vision_enabled"] is False
+    assert out["window_title_hint"] == "SM-S711W"
+
+
 def test_new_toggles_roundtrip(tmp_path):
     from pool_aim import config
 

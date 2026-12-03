@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
-![Passive](https://img.shields.io/badge/passive%20overlay-no%20screen%20reading-brightgreen)
+![Vision](https://img.shields.io/badge/vision-optional%20local%20scan-brightgreen)
 
 **A minimal, transparent, always-on-top aiming overlay for pool and billiards.**
 Direct aim lines · ghost ball · cut angle · single/double banks · pocket lines · 7 themes.
@@ -20,8 +20,9 @@ Direct aim lines · ghost ball · cut angle · single/double banks · pocket lin
 > accounts that use them. Use this tool only for practice, offline play, billiards training, or where it is
 > allowed. You are responsible for how you use it.
 
-**It is a passive overlay.** It does not read screen contents, inject into, hook, or modify any game or other
-process, makes no network connections, and runs no subprocesses.
+**The aiming guides are a local overlay.** They do not inject into, hook, or modify any game. Optional vision
+(press **Space**) reads the on-screen mirror on this PC only — no network, no input sent to the game. Many
+online games still forbid aiming aids; use it for practice or where it is allowed.
 
 ## Contents
 
@@ -97,6 +98,14 @@ python aim.py --reset-config  # ignore the saved settings for this run
 3. Read the lines and the HUD. Press **Enter** to lock the table once aligned.
 4. Press **F1** any time for the shortcut list.
 
+### Vision scan (optional)
+
+```powershell
+.\.venv\Scripts\python.exe aim.py
+```
+
+That starts scrcpy if it is not already open, then the overlay. Press **T** to fit the table to the six pockets, then **Space** for three shots. **1 / 2 / 3** switch shots. Shift the pocket keys to drop a ball on a pocket by hand. Your side and an optional window-title hint are in the settings menu.
+
 ## Controls
 
 | Action | Input |
@@ -105,7 +114,10 @@ python aim.py --reset-config  # ignore the saved settings for this run
 | Resize table (unlocked) | Drag the white grips |
 | Pick up / drop cue (C) or object (8) ball | Click it, move, click again |
 | Lock / unlock | `Enter` |
-| Send last-moved ball to a pocket | `1`-`3` top row, `4`-`6` bottom row |
+| Center the table on the mirror | `T` |
+| Suggest 3 shots | `Space` |
+| Choose suggested shot | `1` `2` `3` |
+| Send last-moved ball to a pocket | `Shift+1`-`Shift+3` top row, `Shift+4`-`Shift+6` bottom |
 | Swap cue and object ball | `X` |
 | Toggle ghost ball + cut angle / HUD / animations | `G` / `H` / `A` |
 | Cycle colour theme | `C` |
@@ -154,7 +166,9 @@ on load; invalid values are ignored. Delete the file to reset to defaults.
 **Is this a cheat / will I get banned?** It is a passive drawing overlay, but that does not change a game's rules.
 Many online games ban aiming aids. Use it for practice, training and offline play.
 
-**Does it read my screen or the game?** No. It only draws. You line it up by eye.
+**Does it read my screen or the game?** Only when you press **T** or **Space** (or the matching menu buttons). That capture stays
+on this computer and is used to place the table from the six pockets, find balls, and read the ball icons under
+your name (left side by default; switch to right in settings). It does not click, inject, or talk to the game.
 
 **Why is the overlay not on top?** Toggle lock/unlock or click it. Some exclusive-fullscreen games hide all
 overlays; use borderless/windowed mode.

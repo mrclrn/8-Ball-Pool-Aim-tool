@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 Point = tuple[float, float]
 # (left, top, right, bottom)
@@ -136,3 +137,232 @@ def difficulty(angle: float, length: float, table_width: float) -> str:
     if score < 0.7:
         return "Hard"
     return "Very hard"
+
+
+# Banks cost this much extra so a direct shot wins unless the bank is clearly easier.
+BANK_PENALTY = 0.12
+MAX_CUT = 80.0
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One ranked shot in table coordinates."""
+
+    ball: Point
+    pocket_index: int
+    mode: str
+    angle: float
+    length: float
+    score: float
+    bounce: Point | None = None
+
+
+def segment_distance(p: Point, a: Point, b: Point) -> float:
+    """Shortest distance from ``p`` to the segment ``a``–``b``."""
+    ax, ay = a
+    bx, by = b
+    px, py = p
+    dx, dy = bx - ax, by - ay
+    len2 = dx * dx + dy * dy
+    if len2 < 1e-12:
+        return dist(p, a)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / len2))
+    return dist(p, (ax + t * dx, ay + t * dy))
+
+
+def segment_blocked(
+    a: Point,
+    b: Point,
+    balls: Sequence[Point],
+    clearance: float,
+    ignore: Sequence[Point] = (),
+) -> bool:
+    """True when some ball centre (other than ``ignore``) comes within ``clearance`` of the segment."""
+    for ball in balls:
+        if any(dist(ball, ig) <= clearance * 0.55 for ig in ignore):
+            continue
+        if segment_distance(ball, a, b) < clearance:
+            return True
+    return False
+
+
+def shot_cost(angle: float, length: float, table_width: float, mode: str) -> float | None:
+    """Lower is easier. ``None`` when the cut is not makeable. Banks pay ``BANK_PENALTY``."""
+    if not math.isfinite(angle) or angle > MAX_CUT or not math.isfinite(length):
+        return None
+    width = max(table_width, 1.0)
+    raw = angle / 90.0 * 0.7 + min(length / width, 1.5) / 1.5 * 0.3
+    if mode == "bank":
+        raw += BANK_PENALTY
+    return raw
+
+
+def _on_side(pt: Point, rect: Rect, side: str, tol: float = 1.5) -> bool:
+    left, top, right, bottom = rect
+    x, y = pt
+    if side == "left":
+        return abs(x - left) <= tol and top - tol <= y <= bottom + tol
+    if side == "right":
+        return abs(x - right) <= tol and top - tol <= y <= bottom + tol
+    if side == "top":
+        return abs(y - top) <= tol and left - tol <= x <= right + tol
+    return abs(y - bottom) <= tol and left - tol <= x <= right + tol
+
+
+def _mirror(pt: Point, rect: Rect, side: str) -> Point:
+    left, top, right, bottom = rect
+    x, y = pt
+    if side == "left":
+        return (2 * left - x, y)
+    if side == "right":
+        return (2 * right - x, y)
+    if side == "top":
+        return (x, 2 * top - y)
+    return (x, 2 * bottom - y)
+
+
+def _edge_hit(start: Point, end: Point, rect: Rect, side: str) -> Point | None:
+    """Where segment ``start``→``end`` crosses the named edge, or ``None``."""
+    left, top, right, bottom = rect
+    x1, y1 = start
+    x2, y2 = end
+    dx, dy = x2 - x1, y2 - y1
+    if side in ("left", "right"):
+        edge = left if side == "left" else right
+        if abs(dx) < 1e-9:
+            return None
+        t = (edge - x1) / dx
+        if t <= 1e-3 or t >= 1.0 - 1e-3:
+            return None
+        y = y1 + t * dy
+        if top <= y <= bottom:
+            return (edge, y)
+        return None
+    edge = top if side == "top" else bottom
+    if abs(dy) < 1e-9:
+        return None
+    t = (edge - y1) / dy
+    if t <= 1e-3 or t >= 1.0 - 1e-3:
+        return None
+    x = x1 + t * dx
+    if left <= x <= right:
+        return (x, edge)
+    return None
+
+
+def one_rail_targets(obj: Point, pocket: Point, rect: Rect) -> list[tuple[Point, float]]:
+    """One-cushion paths from ``obj`` into ``pocket``.
+
+    Each item is ``(bounce_point, path_length)``. Rails the pocket already sits on are skipped.
+    """
+    found: list[tuple[Point, float]] = []
+    for side in ("left", "right", "top", "bottom"):
+        if _on_side(pocket, rect, side):
+            continue
+        hit = _edge_hit(obj, _mirror(pocket, rect, side), rect, side)
+        if hit is None:
+            continue
+        if dist(hit, obj) < 1.0 or dist(hit, pocket) < 1.0:
+            continue
+        found.append((hit, dist(obj, hit) + dist(hit, pocket)))
+    return found
+
+
+def _cue_can_reach(cue: Point, ball: Point, aim: Point, radius: float) -> bool:
+    """Cue must approach from the ghost-ball side of the object, not through it."""
+    ghost = ghost_ball(ball, aim, radius)
+    return (cue[0] - ball[0]) * (ghost[0] - ball[0]) + (cue[1] - ball[1]) * (ghost[1] - ball[1]) > 0
+
+
+def _direct_candidate(
+    cue: Point,
+    ball: Point,
+    pocket: Point,
+    pocket_index: int,
+    obstacles: Sequence[Point],
+    table_width: float,
+    radius: float,
+) -> Candidate | None:
+    if dist(ball, pocket) <= 2 * radius:
+        return None
+    if not _cue_can_reach(cue, ball, pocket, radius):
+        return None
+    angle = cut_angle(cue, ball, pocket)
+    ghost = ghost_ball(ball, pocket, radius)
+    clearance = 2 * radius * 0.9
+    if segment_blocked(cue, ghost, obstacles, clearance, ignore=(cue, ball)):
+        return None
+    if segment_blocked(ball, pocket, obstacles, clearance, ignore=(ball,)):
+        return None
+    length = dist(cue, ball) + dist(ball, pocket)
+    cost = shot_cost(angle, length, table_width, "direct")
+    if cost is None:
+        return None
+    return Candidate(ball, pocket_index, "direct", angle, length, cost, None)
+
+
+def _bank_candidate(
+    cue: Point,
+    ball: Point,
+    pocket: Point,
+    pocket_index: int,
+    obstacles: Sequence[Point],
+    rect: Rect,
+    table_width: float,
+    radius: float,
+) -> Candidate | None:
+    clearance = 2 * radius * 0.9
+    best: Candidate | None = None
+    for bounce, rail_len in one_rail_targets(ball, pocket, rect):
+        if dist(bounce, ball) < 3 * radius or dist(bounce, pocket) < 3 * radius:
+            continue
+        if not _cue_can_reach(cue, ball, bounce, radius):
+            continue
+        angle = cut_angle(cue, ball, bounce)
+        ghost = ghost_ball(ball, bounce, radius)
+        if segment_blocked(cue, ghost, obstacles, clearance, ignore=(cue, ball)):
+            continue
+        if segment_blocked(ball, bounce, obstacles, clearance, ignore=(ball,)):
+            continue
+        if segment_blocked(bounce, pocket, obstacles, clearance, ignore=(ball,)):
+            continue
+        length = dist(cue, ball) + rail_len
+        cost = shot_cost(angle, length, table_width, "bank")
+        if cost is None:
+            continue
+        cand = Candidate(ball, pocket_index, "bank", angle, length, cost, bounce)
+        if best is None or cand.score < best.score:
+            best = cand
+    return best
+
+
+def rank_candidates(
+    cue: Point,
+    targets: Sequence[Point],
+    obstacles: Sequence[Point],
+    rect: Rect,
+    ball_radius: float,
+    limit: int = 3,
+) -> list[Candidate]:
+    """Best direct-or-one-bank shot for each target/pocket, then the easiest ``limit`` overall.
+
+    A direct shot is kept over a bank on the same pocket unless the bank's penalised score is lower.
+    """
+    if ball_radius <= 0 or limit <= 0:
+        return []
+    pockets = pocket_centers(rect)
+    width = abs(rect[2] - rect[0])
+    ranked: list[Candidate] = []
+    for ball in targets:
+        if not (math.isfinite(ball[0]) and math.isfinite(ball[1])):
+            continue
+        for index, pocket in enumerate(pockets):
+            options = [
+                _direct_candidate(cue, ball, pocket, index, obstacles, width, ball_radius),
+                _bank_candidate(cue, ball, pocket, index, obstacles, rect, width, ball_radius),
+            ]
+            live = [c for c in options if c is not None]
+            if live:
+                ranked.append(min(live, key=lambda c: c.score))
+    ranked.sort(key=lambda c: c.score)
+    return ranked[:limit]

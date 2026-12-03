@@ -41,8 +41,27 @@ def test_hotkey_actions_and_flags(qapp, monkeypatch, tmp_path):
     assert w.locked is True
 
 
+def test_number_key_waits_for_a_scan(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("POOL_AIM_CONFIG", str(tmp_path / "c.json"))
+    from PyQt5 import QtCore, QtGui
+
+    from pool_aim.app import Overlay
+    from pool_aim.geometry import Candidate
+
+    w = Overlay(animate=False)
+    before = (w.p2.x(), w.p2.y())
+    w.keyPressEvent(QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_1, QtCore.Qt.NoModifier))
+    assert (w.p2.x(), w.p2.y()) == before
+    w.suggestions = [Candidate((80.0, 80.0), 0, "direct", 4.0, 30.0, 0.2)]
+    w.keyPressEvent(QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_1, QtCore.Qt.NoModifier))
+    assert w.suggestion_index == 0
+    assert (w.p2.x(), w.p2.y()) == (80.0, 80.0)
+
+
 def test_cli_args():
     from pool_aim.app import parse_args
 
     assert parse_args(["--no-animation"]).no_animation is True
     assert parse_args([]).fullscreen is False
+    assert parse_args([]).no_mirror is False
+    assert parse_args(["--no-mirror"]).no_mirror is True

@@ -42,7 +42,10 @@ FLAG_LABELS = [
 SHORTCUTS = [
     ("Enter", "Lock / unlock the table"),
     ("Click ball", "Pick up, move, click again to drop"),
-    ("1 - 6", "Send last-moved ball to a pocket"),
+    ("T", "Center the table on the mirror"),
+    ("Space", "Suggest 3 shots"),
+    ("1 - 3", "Choose a suggested shot"),
+    ("Shift+1 - 6", "Send last-moved ball to a pocket"),
     ("X", "Swap cue and object ball"),
     ("G", "Toggle ghost ball + cut angle"),
     ("C", "Cycle colour theme"),
@@ -153,6 +156,12 @@ class Overlay(QtWidgets.QWidget):
         self._saved_geometry = None
         self._toasts: list[tuple[str, float]] = []
         self._t0 = time.monotonic()
+        self.player_side = "left"
+        self.vision_enabled = True
+        self.window_title_hint = ""
+        self.suggestions: list = []
+        self.suggestion_index = 0
+        self.fitted = False
 
         self.reset_layout()
         self._build_grips()
@@ -195,6 +204,7 @@ class Overlay(QtWidgets.QWidget):
         self.p1 = QtCore.QPointF(r.left() + r.width() * 0.25, r.center().y())
         self.p2 = QtCore.QPointF(r.right() - r.width() * 0.25, r.center().y())
         self.marker = QtCore.QPointF(r.center())
+        self.fitted = False
         self.last_target = "p2"
         self._snap_active = False
         self._snap_endpoint = None
@@ -228,6 +238,47 @@ class Overlay(QtWidgets.QWidget):
             label = dict(FLAG_LABELS)[name]
             self.toast(f"{label}: {'ON' if value else 'OFF'}")
         self.update()
+
+    def set_player_side(self, side: str, notify: bool = False):
+        self.player_side = "right" if side == "right" else "left"
+        self._style_side_buttons()
+        if notify:
+            self.toast(f"Your side: {self.player_side}")
+        self.update()
+
+    def set_vision_enabled(self, value: bool, notify: bool = False):
+        self.vision_enabled = bool(value)
+        switch = getattr(self, "_vision_switch", None)
+        if switch is not None and switch.isChecked() != self.vision_enabled:
+            switch.blockSignals(True)
+            switch.setChecked(self.vision_enabled)
+            switch.blockSignals(False)
+        if notify:
+            self.toast("Vision: ON" if self.vision_enabled else "Vision: OFF")
+
+    def _style_side_buttons(self):
+        if not hasattr(self, "_side_left"):
+            return
+        on = "QPushButton{background:rgba(76,217,100,180);color:#111;font-weight:600;}"
+        off = ""
+        self._side_left.setStyleSheet(on if self.player_side == "left" else off)
+        self._side_right.setStyleSheet(on if self.player_side == "right" else off)
+
+    def _on_title_hint(self):
+        self.window_title_hint = self._title_hint.text().strip()[:80]
+
+    def _defocus_keys(self, root: QtWidgets.QWidget):
+        """Keep Space/number keys on the overlay, except the title hint field."""
+        widgets = [root, *root.findChildren(QtWidgets.QWidget)]
+        for widget in widgets:
+            if isinstance(widget, QtWidgets.QLineEdit):
+                widget.setFocusPolicy(QtCore.Qt.ClickFocus)
+            else:
+                widget.setFocusPolicy(QtCore.Qt.NoFocus)
+
+    def _clear_suggestions(self):
+        self.suggestions = []
+        self.suggestion_index = 0
 
     # ---------------- Panel -----------------
     def _build_panel(self):
@@ -304,10 +355,43 @@ class Overlay(QtWidgets.QWidget):
             grid.addWidget(b, i // 2, i % 2)
         v.addLayout(grid)
 
-        note = QtWidgets.QLabel("Passive overlay · no screen reading · no network")
+        v.addWidget(QtWidgets.QLabel("Your HUD side"))
+        side_row = QtWidgets.QHBoxLayout()
+        self._side_left = QtWidgets.QPushButton("Left")
+        self._side_right = QtWidgets.QPushButton("Right")
+        self._side_left.clicked.connect(lambda: self.set_player_side("left", notify=True))
+        self._side_right.clicked.connect(lambda: self.set_player_side("right", notify=True))
+        side_row.addWidget(self._side_left)
+        side_row.addWidget(self._side_right)
+        v.addLayout(side_row)
+
+        vis_row = QtWidgets.QHBoxLayout()
+        vis_row.addWidget(QtWidgets.QLabel("Vision scan"), 1)
+        self._vision_switch = IOSSwitch(checked=self.vision_enabled)
+        self._vision_switch.toggledImmediately.connect(lambda val: self.set_vision_enabled(val, notify=True))
+        vis_row.addWidget(self._vision_switch, 0, QtCore.Qt.AlignRight)
+        v.addLayout(vis_row)
+
+        self._title_hint = QtWidgets.QLineEdit(self.window_title_hint)
+        self._title_hint.setPlaceholderText("Window title contains… (optional)")
+        self._title_hint.editingFinished.connect(self._on_title_hint)
+        v.addWidget(self._title_hint)
+
+        center_btn = QtWidgets.QPushButton("Center (T)")
+        center_btn.clicked.connect(self.center_on_mirror)
+        v.addWidget(center_btn)
+        scan_btn = QtWidgets.QPushButton("Shots (Space)")
+        scan_btn.clicked.connect(self.suggest_shots)
+        v.addWidget(scan_btn)
+
+        note = QtWidgets.QLabel("Vision reads the mirror locally · no network")
         note.setObjectName("muted")
+        note.setWordWrap(True)
         v.addWidget(note)
         self.panel.setFixedWidth(300)
+        self._style_side_buttons()
+        self._defocus_keys(self.panel)
+        self._defocus_keys(self.menu_button)
 
     def _add_slider(self, layout, label, lo, hi, val, slot):
         h = QtWidgets.QHBoxLayout()
@@ -371,16 +455,17 @@ class Overlay(QtWidgets.QWidget):
         self.panel.move(x, y)
         self.panel.raise_()
         self.panel.show()
-        self.panel.activateWindow()
-        self.panel.setFocus()
+        self.setFocus()
 
     # ---------------- Actions -----------------
     def swap_balls(self):
+        self._clear_suggestions()
         self.p1, self.p2 = self.p2, self.p1
         self.last_target = "p1" if self.last_target == "p2" else "p2"
         self.toast("Swapped cue and object ball")
 
     def reset_all(self):
+        self._clear_suggestions()
         self.reset_layout()
         self.toast("Reset table and balls")
 
@@ -536,8 +621,9 @@ class Overlay(QtWidgets.QWidget):
         for c in self.pocket_centers():
             painter.drawEllipse(c, self.pocket_radius, self.pocket_radius)
 
-        # Pocket lines from marker
-        if self.flags["lines"]:
+        # Pocket lines. A fitted scan draws them from the shot, not from the table center.
+        show_manual = not self.fitted
+        if self.flags["lines"] and (self.suggestions or show_manual):
             for c in self.pocket_centers():
                 self._draw_shadow_line(painter, self.marker, c)
             painter.setPen(pen_main)
@@ -546,17 +632,11 @@ class Overlay(QtWidgets.QWidget):
             for c in self.pocket_centers():
                 painter.drawLine(self.marker, c)
 
-        # Single aim line
-        if self.flags["single"]:
-            self._draw_shadow_line(painter, self.p1, self.p2)
-            painter.setPen(pen_main)
-            painter.drawLine(self.p1, self.p2)
-
         # Bank / double bank
         segments = []
         dx, dy = self.p2.x() - self.p1.x(), self.p2.y() - self.p1.y()
         snapped = False
-        if (self.flags["bank"] or self.flags["double_bank"]) and (dx or dy):
+        if show_manual and (self.flags["bank"] or self.flags["double_bank"]) and (dx or dy) and not self.suggestions:
             length = math.hypot(dx, dy)
             vx, vy = dx / length, dy / length
             max_banks = 4 if self.flags["double_bank"] else 2
@@ -604,27 +684,29 @@ class Overlay(QtWidgets.QWidget):
                     painter.setPen(QtCore.Qt.NoPen)
                     painter.drawEllipse(e2, 3.5, 3.5)
 
-        # Ghost ball + cut angle
-        info = None
-        if self.flags["ghost"]:
-            info = self._paint_ghost(painter, segments)
+        # Cue line through the ghost-ball crosshair. Falls back to the plain aim line.
+        info = self._paint_ghost(painter, segments) if self.flags["ghost"] else None
+        if self.flags["single"] and info is None:
+            self._draw_shadow_line(painter, self.p1, self.p2)
+            painter.setPen(pen_main)
+            painter.drawLine(self.p1, self.p2)
 
-        # Handles
-        painter.setBrush(QtCore.Qt.NoBrush)
-        painter.setPen(QtGui.QPen(QtCore.Qt.white, 2))
-        painter.drawEllipse(self.p1, self.pocket_radius, self.pocket_radius)
-        painter.drawEllipse(self.p2, self.pocket_radius, self.pocket_radius)
-        if self.carrying is not None:
-            c = self.p1 if self.carrying == "p1" else self.p2
-            self._ring(painter, c, self.pocket_radius + 4 + 4 * self._pulse(), color=self._rgba(210), width=2)
-        # tiny labels so first-time users know which is which
-        painter.setPen(QtGui.QColor(255, 255, 255, 230))
-        small = QtGui.QFont(self.font())
-        small.setPointSizeF(8.0)
-        small.setBold(True)
-        painter.setFont(small)
-        painter.drawText(QtCore.QRectF(self.p1.x() - 12, self.p1.y() - 12, 24, 24), QtCore.Qt.AlignCenter, "C")
-        painter.drawText(QtCore.QRectF(self.p2.x() - 12, self.p2.y() - 12, 24, 24), QtCore.Qt.AlignCenter, "8")
+        # Handles. A scanned shot draws the crosshair instead of the C / 8 markers.
+        if not self.suggestions:
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(QtGui.QPen(QtCore.Qt.white, 2))
+            painter.drawEllipse(self.p1, self.pocket_radius, self.pocket_radius)
+            painter.drawEllipse(self.p2, self.pocket_radius, self.pocket_radius)
+            if self.carrying is not None:
+                c = self.p1 if self.carrying == "p1" else self.p2
+                self._ring(painter, c, self.pocket_radius + 4 + 4 * self._pulse(), color=self._rgba(210), width=2)
+            painter.setPen(QtGui.QColor(255, 255, 255, 230))
+            small = QtGui.QFont(self.font())
+            small.setPointSizeF(8.0)
+            small.setBold(True)
+            painter.setFont(small)
+            painter.drawText(QtCore.QRectF(self.p1.x() - 12, self.p1.y() - 12, 24, 24), QtCore.Qt.AlignCenter, "C")
+            painter.drawText(QtCore.QRectF(self.p2.x() - 12, self.p2.y() - 12, 24, 24), QtCore.Qt.AlignCenter, "8")
 
         # Grips
         if not self.locked:
@@ -646,7 +728,36 @@ class Overlay(QtWidgets.QWidget):
         if self.show_help:
             self._paint_help(painter)
 
+    def _paint_crosshair_aim(self, painter, cue, ghost, obj):
+        """Solid line from the cue through a crosshair ghost, a short way past the object ball."""
+        ux, uy = geometry.unit(cue, ghost)
+        reach = geometry.dist(ghost, obj) + self.ball_radius * 1.8
+        end = _pt(ghost) if abs(ux) + abs(uy) < 1e-6 else QtCore.QPointF(ghost[0] + ux * reach, ghost[1] + uy * reach)
+        start = _pt(cue)
+        pen = QtGui.QPen(self.color_universal, max(2, self.line_thickness), cap=QtCore.Qt.RoundCap)
+        self._draw_shadow_line(painter, start, end)
+        painter.setPen(pen)
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawLine(start, end)
+        center = _pt(ghost)
+        radius = self.ball_radius
+        painter.drawEllipse(center, radius, radius)
+        painter.drawLine(
+            QtCore.QPointF(center.x() - radius, center.y()), QtCore.QPointF(center.x() + radius, center.y())
+        )
+        painter.drawLine(
+            QtCore.QPointF(center.x(), center.y() - radius), QtCore.QPointF(center.x(), center.y() + radius)
+        )
+
+    def _marker_beside_pocket(self, pocket, toward) -> QtCore.QPointF:
+        """Open circle where the pocket lines meet, just inside the target pocket."""
+        ux, uy = geometry.unit(pocket, toward)
+        gap = max(48.0, self.ball_radius * 5.5)
+        return self._clamp_point_to_table(QtCore.QPointF(pocket[0] + ux * gap, pocket[1] + uy * gap))
+
     def _paint_ghost(self, painter, segments):
+        if self.suggestions:
+            return self._paint_suggestion(painter)
         rect = self._rect_tuple()
         cue, obj = _xy(self.p1), _xy(self.p2)
         if geometry.dist(cue, obj) < 1:
@@ -657,39 +768,33 @@ class Overlay(QtWidgets.QWidget):
         idx, angle = best
         pocket = geometry.pocket_centers(rect)[idx]
         ghost = geometry.ghost_ball(obj, pocket, self.ball_radius)
-
-        # object ball -> pocket guide
-        pen = QtGui.QPen(self._rgba(220), max(1.5, self.line_thickness * 0.7), QtCore.Qt.DashLine, QtCore.Qt.RoundCap)
-        if self.flags["animate"]:
-            pen.setDashOffset(-self.t * 3)
-        painter.setPen(pen)
-        painter.setBrush(QtCore.Qt.NoBrush)
-        painter.drawLine(_pt(obj), _pt(pocket))
-        # cue -> ghost
-        painter.setPen(QtGui.QPen(self._rgba(120), 1.5, QtCore.Qt.DotLine))
-        painter.drawLine(_pt(cue), _pt(ghost))
-        # ghost ball
-        painter.setBrush(self._rgba(40))
-        painter.setPen(QtGui.QPen(self._rgba(255), 1.8, QtCore.Qt.DotLine))
-        painter.drawEllipse(_pt(ghost), self.ball_radius, self.ball_radius)
-        # target pocket highlight
-        self._ring(painter, _pt(pocket), self.pocket_radius + 4 + 3 * self._pulse(), color=self._rgba(190), width=2)
-        # angle label near object ball
-        label = f"{angle:.0f}°"
-        font = QtGui.QFont(self.font())
-        font.setPointSizeF(10.0)
-        font.setBold(True)
-        painter.setFont(font)
-        fm = QtGui.QFontMetricsF(font)
-        w = fm.horizontalAdvance(label) + 14
-        box = QtCore.QRectF(obj[0] + self.ball_radius + 6, obj[1] - 30, w, 20)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(15, 17, 23, 215))
-        painter.drawRoundedRect(box, 10, 10)
-        painter.setPen(self._rgba(255))
-        painter.drawText(box, QtCore.Qt.AlignCenter, label)
+        self._paint_crosshair_aim(painter, cue, ghost, obj)
         length = geometry.dist(cue, obj) + geometry.dist(obj, pocket)
         return {"pocket": idx + 1, "angle": angle, "length": length}
+
+    def _paint_suggestion(self, painter):
+        shot = self.suggestions[self.suggestion_index]
+        cue, obj = _xy(self.p1), shot.ball
+        pockets = geometry.pocket_centers(self._rect_tuple())
+        if not 0 <= shot.pocket_index < len(pockets):
+            return None
+        pocket = pockets[shot.pocket_index]
+        aim = shot.bounce if shot.mode == "bank" and shot.bounce is not None else pocket
+        ghost = geometry.ghost_ball(obj, aim, self.ball_radius)
+        self._paint_crosshair_aim(painter, cue, ghost, obj)
+        if shot.mode == "bank" and shot.bounce is not None:
+            pen = QtGui.QPen(self.color_universal, max(2, self.line_thickness), cap=QtCore.Qt.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawLine(_pt(obj), _pt(shot.bounce))
+            painter.drawLine(_pt(shot.bounce), _pt(pocket))
+        length = geometry.dist(cue, obj) + shot.length
+        return {
+            "pocket": shot.pocket_index + 1,
+            "angle": shot.angle,
+            "length": length,
+            "suggestion": f"Shot {self.suggestion_index + 1}/{len(self.suggestions)} {shot.mode}",
+        }
 
     def _pill(self, painter, rect, text, alpha=215, accent=False):
         painter.setPen(QtCore.Qt.NoPen)
@@ -711,6 +816,8 @@ class Overlay(QtWidgets.QWidget):
             diff = geometry.difficulty(info["angle"], info["length"], self.table_rect.width())
             parts.append(f"Cut {info['angle']:.0f}° → pocket {info['pocket']}")
             parts.append(diff)
+            if info.get("suggestion"):
+                parts.append(info["suggestion"])
         if segments:
             parts.append(f"{max(0, len(segments) - 1)} bank{'s' if len(segments) != 2 else ''}")
             if snapped:
@@ -739,7 +846,7 @@ class Overlay(QtWidgets.QWidget):
         painter.setOpacity(1.0)
 
     def _paint_help(self, painter):
-        w, h = 440.0, 60.0 + 26.0 * len(SHORTCUTS)
+        w, h = 520.0, 60.0 + 26.0 * len(SHORTCUTS)
         box = QtCore.QRectF((self.width() - w) / 2, max(60.0, (self.height() - h) / 2), w, h)
         painter.setPen(QtGui.QPen(self._rgba(120), 1))
         painter.setBrush(QtGui.QColor(18, 20, 27, 240))
@@ -758,9 +865,9 @@ class Overlay(QtWidgets.QWidget):
         for i, (key, desc) in enumerate(SHORTCUTS):
             y = box.top() + 48 + i * 26
             painter.setPen(self._rgba(255))
-            painter.drawText(QtCore.QRectF(box.left() + 20, y, 140, 22), QtCore.Qt.AlignVCenter, key)
+            painter.drawText(QtCore.QRectF(box.left() + 20, y, 160, 22), QtCore.Qt.AlignVCenter, key)
             painter.setPen(QtGui.QColor(215, 218, 228))
-            painter.drawText(QtCore.QRectF(box.left() + 170, y, w - 190, 22), QtCore.Qt.AlignVCenter, desc)
+            painter.drawText(QtCore.QRectF(box.left() + 190, y, w - 210, 22), QtCore.Qt.AlignVCenter, desc)
 
     # ------------- Input -------------
     def keyPressEvent(self, e: QtGui.QKeyEvent):
@@ -789,6 +896,12 @@ class Overlay(QtWidgets.QWidget):
         if k in simple and not ctrl:
             simple[k]()
             return
+        if k == QtCore.Qt.Key_T and not ctrl:
+            self.center_on_mirror()
+            return
+        if k == QtCore.Qt.Key_Space and not ctrl:
+            self.suggest_shots()
+            return
         if k == QtCore.Qt.Key_Escape:
             if self.show_help:
                 self.toggle_help()
@@ -799,13 +912,22 @@ class Overlay(QtWidgets.QWidget):
                 self.close()
             return
 
-        if QtCore.Qt.Key_1 <= k <= QtCore.Qt.Key_6:
-            target = self.pocket_centers()[k - QtCore.Qt.Key_1]
-            if self.last_target == "p1":
-                self.p1 = QtCore.QPointF(target)
-            else:
-                self.p2 = QtCore.QPointF(target)
-            self.update()
+        shift = e.modifiers() & QtCore.Qt.ShiftModifier
+        if QtCore.Qt.Key_1 <= k <= QtCore.Qt.Key_6 and not ctrl:
+            if shift:
+                self._clear_suggestions()
+                target = self.pocket_centers()[k - QtCore.Qt.Key_1]
+                if self.last_target == "p1":
+                    self.p1 = QtCore.QPointF(target)
+                else:
+                    self.p2 = QtCore.QPointF(target)
+                self.update()
+                return
+            if k <= QtCore.Qt.Key_3 and self.suggestions:
+                self._apply_suggestion(k - QtCore.Qt.Key_1)
+                return
+            if k <= QtCore.Qt.Key_3:
+                self.toast("Press Space to scan")
             return
         super().keyPressEvent(e)
 
@@ -834,6 +956,7 @@ class Overlay(QtWidgets.QWidget):
         if left:
             for name in ("p1", "p2"):
                 if dist(pos, getattr(self, name)) <= self.handle_radius:
+                    self._clear_suggestions()
                     self.carrying = name
                     self.last_target = name
                     self.carry_offset = pos - getattr(self, name)
@@ -847,9 +970,11 @@ class Overlay(QtWidgets.QWidget):
             if not self.locked:
                 for i, g in enumerate(self.grips):
                     if dist(pos, g.pos_getter()) <= self.grip_size:
+                        self._clear_suggestions()
                         self.dragging_handle = ("grip", i)
                         return
                 if self.table_rect.contains(pos):
+                    self._clear_suggestions()
                     self.dragging_handle = ("table", pos - self.table_rect.topLeft())
                     return
 
@@ -900,6 +1025,175 @@ class Overlay(QtWidgets.QWidget):
         self.dragging_handle = None
         super().mouseReleaseEvent(e)
 
+    # ------------- Vision scan -------------
+    def _on_mirror(self, frame) -> bool:
+        return abs(self.x() - int(round(frame.origin_x))) <= 2 and abs(self.y() - int(round(frame.origin_y))) <= 2
+
+    def _image_to_local(self, frame, x: float, y: float) -> tuple[float, float]:
+        scale = frame.scale if frame.scale else 1.0
+        if self._on_mirror(frame):
+            return (x / scale, y / scale)
+        sx, sy = frame.to_screen(x, y)
+        point = self.mapFromGlobal(QtCore.QPoint(int(round(sx)), int(round(sy))))
+        return (float(point.x()), float(point.y()))
+
+    def _apply_suggestion(self, index: int, announce: bool = True):
+        if not self.suggestions:
+            return
+        index = max(0, min(index, len(self.suggestions) - 1))
+        self.suggestion_index = index
+        shot = self.suggestions[index]
+        self.p2 = QtCore.QPointF(*shot.ball)
+        self.last_target = "p2"
+        pockets = geometry.pocket_centers(self._rect_tuple())
+        if 0 <= shot.pocket_index < len(pockets):
+            self.marker = self._marker_beside_pocket(pockets[shot.pocket_index], shot.ball)
+        if announce:
+            self.toast(f"Shot {index + 1}/{len(self.suggestions)} · {shot.mode}")
+        self.update()
+
+    def _local_to_image(self, frame, x: float, y: float) -> tuple[float, float]:
+        scale = frame.scale if frame.scale else 1.0
+        if self._on_mirror(frame):
+            return (x * scale, y * scale)
+        point = self.mapToGlobal(QtCore.QPoint(int(round(x)), int(round(y))))
+        return ((point.x() - frame.origin_x) * scale, (point.y() - frame.origin_y) * scale)
+
+    def _capture(self, action: str, use_frame):
+        """Hide the overlay, grab the mirror, then call ``use_frame``."""
+        from pool_aim.vision.scanlog import record
+
+        if not self.vision_enabled:
+            record(action, "vision_off")
+            self.toast("Vision is off")
+            return
+        try:
+            import cv2
+
+            from pool_aim.vision.capture import CaptureError, grab
+        except ImportError:
+            record(action, "missing_opencv")
+            self.toast("Vision needs opencv and numpy")
+            return
+        scale = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        was_visible = self.isVisible()
+        self.hide()
+        QtWidgets.QApplication.processEvents()
+        try:
+            try:
+                frame = grab(self.window_title_hint, scale)
+            except CaptureError as ex:
+                record(action, "no_window", detail=str(ex))
+                self.toast(str(ex))
+                return
+            except (cv2.error, OSError, RuntimeError, ValueError) as ex:
+                log.error("Scan failed: %s", ex)
+                record(action, "scan_failed", detail=str(ex))
+                self.toast("Scan failed")
+                return
+            use_frame(frame)
+        finally:
+            if was_visible:
+                self.show()
+                self.raise_()
+                self.setFocus()
+
+    def center_on_mirror(self):
+        """Cover the mirror window and fit the table rectangle to the six pockets."""
+
+        def apply(frame):
+            from pool_aim.vision.scanlog import record
+            from pool_aim.vision.table import detect_table
+
+            found = detect_table(frame.bgr)
+            if found is None:
+                record("T", "no_pockets", frame.bgr, f"image={frame.bgr.shape[1]}x{frame.bgr.shape[0]}")
+                self.toast("Could not see 6 pockets · no_pockets")
+                self.update()
+                return
+            scale = frame.scale if frame.scale else 1.0
+            width = max(120, int(round(frame.bgr.shape[1] / scale)))
+            height = max(80, int(round(frame.bgr.shape[0] / scale)))
+            self.setGeometry(int(round(frame.origin_x)), int(round(frame.origin_y)), width, height)
+            QtWidgets.QApplication.processEvents()
+            # Map by the window we actually got, so a DPI scale cannot slide the box off the pockets.
+            scale_x = frame.bgr.shape[1] / max(1, self.width())
+            scale_y = frame.bgr.shape[0] / max(1, self.height())
+            x0, y0 = found[0] / scale_x, found[1] / scale_y
+            x1, y1 = found[2] / scale_x, found[3] / scale_y
+            self.table_rect = QtCore.QRectF(x0, y0, x1 - x0, y1 - y0).normalized()
+            self._normalize_rect()
+            self.fitted = True
+            self._clear_suggestions()
+            code, text = self._fill_shots(frame, "T")
+            self.toast(text if code == "shots" else f"{text} · {code}")
+            self.update()
+
+        self._capture("T", apply)
+
+    def suggest_shots(self):
+        """Rank three shots for the balls inside the current table rectangle."""
+
+        def apply(frame):
+            code, text = self._fill_shots(frame, "Space")
+            self.toast(text if code == "shots" else f"{text} · {code}")
+            self.update()
+
+        self._capture("Space", apply)
+
+    def _fill_shots(self, frame, action: str) -> tuple[str, str]:
+        """Put the cue line on the real cue ball and aim the pocket lines at the best pocket."""
+        from pool_aim.vision.balls import Ball, detect_balls
+        from pool_aim.vision.hud import read_group
+        from pool_aim.vision.scanlog import record
+        from pool_aim.vision.shots import top_shots
+
+        image_rect = self._table_image_rect(frame)
+        height, width = frame.bgr.shape[:2]
+        left, top, right, bottom = image_rect
+        size = f"image={width}x{height}"
+        if right - left < 40 or bottom - top < 40 or right < 0 or bottom < 0 or left > width or top > height:
+            self._clear_suggestions()
+            record(action, "need_center", frame.bgr, size)
+            return "need_center", "Press T to center the table"
+        balls = detect_balls(frame.bgr, image_rect)
+        group = read_group(frame.bgr, image_rect, self.player_side)
+        frame_scale = frame.scale if frame.scale else 1.0
+        mapped = [Ball(*self._image_to_local(frame, b.x, b.y), b.r / frame_scale, b.kind) for b in balls]
+        kinds = ",".join(sorted(ball.kind for ball in mapped)) or "none"
+        cue = next((b for b in mapped if b.kind == "cue"), None)
+        if cue is None:
+            self._clear_suggestions()
+            record(action, "no_cue", frame.bgr, f"{size} group={group} balls={len(mapped)} [{kinds}]")
+            return "no_cue", f"No cue ball · {group}"
+        self.p1 = QtCore.QPointF(cue.x, cue.y)
+        self.suggestions = top_shots((cue.x, cue.y), mapped, self._rect_tuple(), self.ball_radius, group, 3)
+        self.suggestion_index = 0
+        if not self.suggestions:
+            self._clear_suggestions()
+            record(
+                action,
+                "no_shot",
+                frame.bgr,
+                f"{size} group={group} cue=({cue.x:.0f},{cue.y:.0f}) balls={len(mapped)}",
+            )
+            return "no_shot", f"{group} · no clear shot"
+        self._apply_suggestion(0, announce=False)
+        self._keep_points_inside()
+        record(
+            action,
+            "shots",
+            frame.bgr,
+            f"{size} group={group} cue=({cue.x:.0f},{cue.y:.0f}) n={len(self.suggestions)}",
+        )
+        return "shots", f"{group} · {len(self.suggestions)} shots"
+
+    def _table_image_rect(self, frame) -> tuple[float, float, float, float]:
+        rect = self.table_rect.normalized()
+        x0, y0 = self._local_to_image(frame, rect.left(), rect.top())
+        x1, y1 = self._local_to_image(frame, rect.right(), rect.bottom())
+        return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
     # ------------- Persist -------------
     def save_config(self):
         r = self.table_rect
@@ -917,6 +1211,9 @@ class Overlay(QtWidgets.QWidget):
                 self.color_universal.blue(),
                 self.color_universal.alpha(),
             ],
+            "player_side": self.player_side,
+            "vision_enabled": self.vision_enabled,
+            "window_title_hint": self.window_title_hint,
         }
         try:
             log.info("Config saved to %s", config.save(cfg))
@@ -943,6 +1240,16 @@ class Overlay(QtWidgets.QWidget):
         self.setWindowOpacity(self.window_opacity)
         if "color" in cfg:
             self.color_universal = QtGui.QColor(*cfg["color"])
+        if "player_side" in cfg:
+            self.player_side = cfg["player_side"]
+        if "vision_enabled" in cfg:
+            self.vision_enabled = cfg["vision_enabled"]
+        if "window_title_hint" in cfg:
+            self.window_title_hint = cfg["window_title_hint"]
+            if hasattr(self, "_title_hint"):
+                self._title_hint.setText(self.window_title_hint)
+        self.set_vision_enabled(self.vision_enabled)
+        self._style_side_buttons()
         self._keep_points_inside()
         if hasattr(self, "_switches"):
             self._sync_panel()
@@ -958,6 +1265,7 @@ def parse_args(argv=None):
     ap.add_argument("--no-animation", action="store_true", help="start with animations disabled")
     ap.add_argument("--fullscreen", action="store_true", help="start with the overlay covering the whole screen")
     ap.add_argument("--reset-config", action="store_true", help="ignore the saved settings file for this run")
+    ap.add_argument("--no-mirror", action="store_true", help="do not start scrcpy")
     return ap.parse_args(argv)
 
 
@@ -969,13 +1277,21 @@ def main(argv=None) -> None:
         import tempfile
 
         os.environ["POOL_AIM_CONFIG"] = os.path.join(tempfile.mkdtemp(prefix="pool-aim-"), "config.json")
+    mirror_note = None
+    if not args.no_mirror:
+        from pool_aim.vision.capture import start_mirror
+
+        mirror_note = start_mirror()
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling, True)
     app = QtWidgets.QApplication(sys.argv[:1])
     w = Overlay(animate=False if args.no_animation else None)
     w.show()
     if args.fullscreen:
         w.toggle_fullscreen()
-    w.toast("Press F1 for help")
+    if mirror_note and mirror_note != "started":
+        w.toast(mirror_note)
+    else:
+        w.toast("Press T to center, then Space for shots")
     sys.exit(app.exec_())
 
 

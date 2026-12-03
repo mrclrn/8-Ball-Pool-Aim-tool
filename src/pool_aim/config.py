@@ -92,6 +92,16 @@ def sanitize(raw: Any) -> dict[str, Any]:
         chan = [_num(c, 0, 255) for c in col]
         if None not in chan:
             out["color"] = [int(c) for c in chan] + ([255] if len(chan) == 3 else [])
+
+    if raw.get("player_side") in ("left", "right"):
+        out["player_side"] = raw["player_side"]
+    if isinstance(raw.get("vision_enabled"), bool):
+        out["vision_enabled"] = raw["vision_enabled"]
+    hint = raw.get("window_title_hint")
+    if isinstance(hint, str):
+        hint = hint.strip()
+        if len(hint) <= 80:
+            out["window_title_hint"] = hint
     return out
 
 
