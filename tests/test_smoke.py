@@ -6,6 +6,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PyQt5.QtWidgets")
 
 
+def test_overlay_starts_with_saved_corners(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("POOL_AIM_CONFIG", str(tmp_path / "c.json"))
+    from pool_aim import config
+    from pool_aim.app import Overlay
+
+    config.save(
+        {
+            "table_rect": [40, 80, 900, 500],
+            "corners": {
+                "tr": {"local": [900.0, 80.0], "image": [900.0, 80.0]},
+                "bl": {"local": [40.0, 580.0], "image": [40.0, 580.0]},
+            },
+        },
+        tmp_path / "c.json",
+    )
+    w = Overlay(animate=False, debug=False)
+    assert "tr" in w.track_locks and "bl" in w.track_locks
+    assert w.fitted is True
+
+
 def test_overlay_starts_and_paints(qapp, monkeypatch, tmp_path):
     monkeypatch.setenv("POOL_AIM_CONFIG", str(tmp_path / "c.json"))
     from pool_aim.app import Overlay
@@ -85,6 +105,24 @@ def test_debug_window_is_movable(qapp, monkeypatch, tmp_path):
     loaded = overlay._corners_for_config()
     assert "tr" in loaded and "bl" in loaded
     win.hide()
+
+
+def test_debug_ball_pick_saves_crop(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("POOL_AIM_CONFIG", str(tmp_path / "c.json"))
+    import numpy as np
+    from PyQt5 import QtCore
+
+    from pool_aim.app import Overlay
+    from pool_aim.vision.capture import Frame
+
+    w = Overlay(animate=False)
+    w._last_frame = Frame(bgr=np.full((400, 800, 3), 30, dtype=np.uint8), origin_x=0, origin_y=0, scale=1.0)
+    w.start_debug_ball_pick(1)
+    w._commit_debug_ball(QtCore.QPointF(100, 100))
+    assert w.pick_target is None
+    assert w._manual_balls[0]["n"] == 1
+    assert w._manual_balls[0]["crop_bgr"] is not None
+    assert w._manual_balls[0]["image"] is not None
 
 
 def test_cli_args():

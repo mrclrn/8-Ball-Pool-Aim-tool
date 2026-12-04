@@ -203,6 +203,9 @@ class Overlay(QtWidgets.QWidget):
         self.menu_button.move(40, 40)
         self.menu_button.clicked.connect(self._toggle_panel)
 
+        self._record_dir: Path | None = None
+        self._record_index = 0
+        self._record_last_toast = 0.0
         self.load_config()
         if animate is not None:
             self.flags["animate"] = animate
@@ -215,9 +218,6 @@ class Overlay(QtWidgets.QWidget):
         self._track_timer = QtCore.QTimer(self)
         self._track_timer.setInterval(1000)
         self._track_timer.timeout.connect(self._tick_track)
-        self._record_dir: Path | None = None
-        self._record_index = 0
-        self._record_last_toast = 0.0
         self._record_timer = QtCore.QTimer(self)
         self._record_timer.setInterval(500)
         self._record_timer.timeout.connect(self._tick_record)
@@ -1500,7 +1500,9 @@ class Overlay(QtWidgets.QWidget):
             crop = None
             if frame is not None:
                 image = self._local_to_image(frame, pos.x(), pos.y())
-                crop = crop_ball(frame.bgr, image[0], image[1], 16) or crop_patch(frame.bgr, image[0], image[1])
+                crop = crop_ball(frame.bgr, image[0], image[1], 16)
+                if crop is None:
+                    crop = crop_patch(frame.bgr, image[0], image[1])
                 self._last_frame = frame
             entry = {
                 "n": number,
@@ -1582,7 +1584,7 @@ class Overlay(QtWidgets.QWidget):
         self._normalize_rect()
         self._keep_points_inside()
         self.fitted = True
-        if self._record_dir is not None:
+        if getattr(self, "_record_dir", None) is not None:
             self._write_session_json(self._live_frame(quiet=True))
 
     def _rect_from_locks(self) -> geometry.Rect | None:
