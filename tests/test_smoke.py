@@ -58,6 +58,29 @@ def test_number_key_waits_for_a_scan(qapp, monkeypatch, tmp_path):
     assert (w.p2.x(), w.p2.y()) == (80.0, 80.0)
 
 
+def test_debug_window_is_movable(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("POOL_AIM_CONFIG", str(tmp_path / "c.json"))
+    from PyQt5 import QtCore
+
+    from pool_aim.app import Overlay
+    from pool_aim.debug_window import DebugWindow
+
+    overlay = Overlay(animate=False)
+    win = DebugWindow(overlay)
+    assert win.parent() is None
+    flags = int(win.windowFlags())
+    assert flags & int(QtCore.Qt.FramelessWindowHint) == 0
+    assert flags & int(QtCore.Qt.WindowTitleHint)
+    win.set_cursor({"image": (412.2, 301.4), "overlay": (10, 20), "table": (0.1, 0.2), "live": True})
+    win.insert_cursor_xy()
+    assert "image=(412, 301)" in win._notes.toPlainText()
+    assert win._ball_pick.count() == 16
+    overlay.start_debug_ball_pick(7)
+    assert overlay.pick_target == "ball"
+    assert overlay._debug_pick_number == 7
+    win.hide()
+
+
 def test_cli_args():
     from pool_aim.app import parse_args
 
@@ -65,3 +88,7 @@ def test_cli_args():
     assert parse_args([]).fullscreen is False
     assert parse_args([]).no_mirror is False
     assert parse_args(["--no-mirror"]).no_mirror is True
+    assert parse_args([]).recording is False
+    assert parse_args(["--recording"]).recording is True
+    assert parse_args([]).debug is False
+    assert parse_args(["--debug"]).debug is True
