@@ -102,7 +102,30 @@ def sanitize(raw: Any) -> dict[str, Any]:
         hint = hint.strip()
         if len(hint) <= 80:
             out["window_title_hint"] = hint
+    corners = _corners(raw.get("corners"))
+    if corners:
+        out["corners"] = corners
     return out
+
+
+def _corners(raw: Any) -> dict[str, dict[str, list[float]]] | None:
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, dict[str, list[float]]] = {}
+    for name in ("tl", "tr", "br", "bl"):
+        item = raw.get(name)
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, list[float]] = {}
+        local = _pair(item.get("local"))
+        image = _pair(item.get("image"))
+        if local is not None:
+            entry["local"] = [local[0], local[1]]
+        if image is not None:
+            entry["image"] = [image[0], image[1]]
+        if entry:
+            out[name] = entry
+    return out or None
 
 
 def load(path: Path | None = None) -> dict[str, Any]:

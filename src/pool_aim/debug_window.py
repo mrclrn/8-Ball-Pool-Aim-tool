@@ -142,6 +142,19 @@ class DebugWindow(QtWidgets.QMainWindow):
             log_exc("_start_ball_pick", ex)
             self.statusBar().showMessage("Ball pick failed · see logs/pool-aim.log", 5000)
 
+    def _save_corners(self):
+        try:
+            if self._overlay is None or not hasattr(self._overlay, "save_corners"):
+                log.warning("Save corners: overlay missing")
+                return
+            ok = self._overlay.save_corners()
+            self.statusBar().showMessage("Corners saved for next launch" if ok else "Pick TR and BL first", 4000)
+        except Exception as ex:
+            from pool_aim.vision.applog import log_exc
+
+            log_exc("_save_corners", ex)
+            self.statusBar().showMessage("Save corners failed · see logs/pool-aim.log", 5000)
+
     def record_manual_ball(self, entry: dict):
         image = entry.get("image")
         number = entry.get("n")
@@ -189,6 +202,10 @@ class DebugWindow(QtWidgets.QMainWindow):
         pick_btn.clicked.connect(self._start_ball_pick)
         pick_row.addWidget(self._ball_pick)
         pick_row.addWidget(pick_btn)
+        corners_btn = QtWidgets.QPushButton("Save corners")
+        corners_btn.setToolTip("Remember TR/BL for the next launch")
+        corners_btn.clicked.connect(self._save_corners)
+        pick_row.addWidget(corners_btn)
         pick_row.addStretch(1)
         layout.addLayout(pick_row)
 

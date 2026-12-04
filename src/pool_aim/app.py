@@ -1813,6 +1813,7 @@ class Overlay(QtWidgets.QWidget):
             "player_side": self.player_side,
             "vision_enabled": self.vision_enabled,
             "window_title_hint": self.window_title_hint,
+            "corners": self._corners_for_config(),
         }
         try:
             log.info("Config saved to %s", config.save(cfg))
@@ -1847,6 +1848,8 @@ class Overlay(QtWidgets.QWidget):
             self.window_title_hint = cfg["window_title_hint"]
             if hasattr(self, "_title_hint"):
                 self._title_hint.setText(self.window_title_hint)
+        if cfg.get("corners"):
+            self._restore_corners(cfg["corners"])
         self.set_vision_enabled(self.vision_enabled)
         self._style_side_buttons()
         self._keep_points_inside()
@@ -1854,8 +1857,50 @@ class Overlay(QtWidgets.QWidget):
             self._sync_panel()
             self._sync_timer()
             self.toast("Settings loaded ✔")
-        log.info("Config loaded")
+        log.info("Config loaded corners=%s", list((cfg.get("corners") or {}).keys()))
         self.update()
+
+    def _corners_for_config(self) -> dict:
+        out: dict = {}
+        for name in CORNER_KEYS:
+            lock = self.track_locks.get(name)
+            if not lock:
+                continue
+            item: dict = {}
+            loc = lock.get("local")
+            if loc is not None:
+                item["local"] = [round(loc.x(), 2), round(loc.y(), 2)]
+            img = lock.get("image_xy")
+            if img is not None:
+                item["image"] = [round(float(img[0]), 2), round(float(img[1]), 2)]
+            if item:
+                out[name] = item
+        return out
+
+    def _restore_corners(self, corners: dict) -> None:
+        for name, item in corners.items():
+            if name not in CORNER_KEYS or not isinstance(item, dict):
+                continue
+            lock: dict = {"kind": name, "patch": None}
+            if item.get("local") is not None:
+                lock["local"] = QtCore.QPointF(*item["local"])
+            if item.get("image") is not None:
+                lock["image_xy"] = (float(item["image"][0]), float(item["image"][1]))
+            self.track_locks[name] = lock
+        self._apply_tracked_corners()
+        self._refresh_track_status()
+        log.info("Restored corners %s", list(self.track_locks.keys()))
+
+    def save_corners(self) -> bool:
+        """Persist TR/BL (and any other locked corners) for the next launch."""
+        if self._rect_from_locks() is None:
+            log.warning("save_corners skipped: need TR and BL")
+            self.toast("Pick TR and BL first")
+            return False
+        log.info("Saving corners %s", self._corners_for_config())
+        self.save_config()
+        self.toast("Corners saved for next time")
+        return True
 
 
 def parse_args(argv=None):

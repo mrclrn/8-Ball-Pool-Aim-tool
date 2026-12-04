@@ -76,6 +76,24 @@ def test_vision_settings_roundtrip(tmp_path):
     assert out["window_title_hint"] == "SM-S711W"
 
 
+def test_corners_roundtrip(tmp_path):
+    p = tmp_path / "c.json"
+    config.save(
+        {
+            "corners": {
+                "tr": {"local": [1800.5, 120.0], "image": [1800.5, 120.0]},
+                "bl": {"local": [80.0, 900.0], "image": [80.0, 900.0]},
+                "evil": {"local": [1, 2]},
+            }
+        },
+        p,
+    )
+    out = config.load(p)
+    assert "evil" not in out["corners"]
+    assert out["corners"]["tr"]["local"] == [1800.5, 120.0]
+    assert out["corners"]["bl"]["image"][1] == 900.0
+
+
 def test_new_toggles_roundtrip(tmp_path):
     from pool_aim import config
 

@@ -78,6 +78,12 @@ def test_debug_window_is_movable(qapp, monkeypatch, tmp_path):
     overlay.start_debug_ball_pick(7)
     assert overlay.pick_target == "ball"
     assert overlay._debug_pick_number == 7
+    assert overlay.save_corners() is False
+    overlay.track_locks["tr"] = {"local": QtCore.QPointF(800, 100), "image_xy": (800.0, 100.0), "patch": None}
+    overlay.track_locks["bl"] = {"local": QtCore.QPointF(80, 500), "image_xy": (80.0, 500.0), "patch": None}
+    assert overlay.save_corners() is True
+    loaded = overlay._corners_for_config()
+    assert "tr" in loaded and "bl" in loaded
     win.hide()
 
 
