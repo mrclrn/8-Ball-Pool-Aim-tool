@@ -1,0 +1,5 @@
+---
+description: Compact overlay vision log (group + shots)
+globs: logs/agent-latest.json
+---
+When `logs/agent-latest.json` is in context, report the player's group (`solids` / `stripes` / `open`), remaining count, side, and the suggested shots. Keep the reply short. Do not rewrite vision code unless asked.
