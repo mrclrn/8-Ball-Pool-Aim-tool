@@ -1183,6 +1183,15 @@ class Overlay(QtWidgets.QWidget):
         self._update_debug_cursor(None, live=False)
         super().leaveEvent(e)
 
+    def closeEvent(self, e: QtGui.QCloseEvent):
+        log.info("Overlay closing")
+        if self._debug_win is not None:
+            self._debug_win.hide()
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.quit()
+        e.accept()
+
     def toggle_debug(self):
         self._ensure_debug()
         if self._debug_win.isVisible():
@@ -1463,47 +1472,57 @@ class Overlay(QtWidgets.QWidget):
 
     def start_debug_ball_pick(self, number: int):
         """Next click on the overlay records that ball's image coordinates."""
-        self._debug_pick_number = max(0, min(15, int(number)))
-        self._pick_queue = []
-        self.pick_target = "ball"
-        self.carrying = None
-        self.dragging_handle = None
-        self.raise_()
-        self.activateWindow()
-        self.setFocus()
-        self.toast(f"Click ball {self._debug_pick_number} on the table")
-        self.update()
+        try:
+            self._debug_pick_number = max(0, min(15, int(number)))
+            self._pick_queue = []
+            self.pick_target = "ball"
+            self.carrying = None
+            self.dragging_handle = None
+            log.info("Debug pick armed for ball %s", self._debug_pick_number)
+            self.toast(f"Click ball {self._debug_pick_number} on the table")
+            self.update()
+        except Exception as ex:
+            from pool_aim.vision.applog import log_exc
+
+            log_exc("start_debug_ball_pick", ex)
+            self.toast("Ball pick failed · see logs/pool-aim.log")
 
     def _commit_debug_ball(self, pos: QtCore.QPointF):
+        from pool_aim.vision.applog import log_exc
         from pool_aim.vision.balls import crop_ball
         from pool_aim.vision.track import crop_patch
 
-        number = self._debug_pick_number
-        frame = self._last_frame or self._live_frame()
-        image = None
-        crop = None
-        if frame is not None:
-            image = self._local_to_image(frame, pos.x(), pos.y())
-            crop = crop_ball(frame.bgr, image[0], image[1], 16) or crop_patch(frame.bgr, image[0], image[1])
-            self._last_frame = frame
-        entry = {
-            "n": number,
-            "overlay": (round(pos.x(), 1), round(pos.y(), 1)),
-            "image": None if image is None else (round(image[0], 1), round(image[1], 1)),
-            "crop_bgr": crop,
-        }
-        self._manual_balls = [b for b in self._manual_balls if b.get("n") != number]
-        self._manual_balls.append(entry)
-        self.pick_target = None
-        self.raise_()
-        self.activateWindow()
-        self.setFocus()
-        xy = entry["image"] or entry["overlay"]
-        self.toast(f"Ball {number} @ image={xy}")
-        if self._debug_visible():
-            self._tick_debug()
-            self._debug_win.record_manual_ball(entry)
-        self.update()
+        try:
+            number = self._debug_pick_number
+            log.info("Debug pick click ball=%s overlay=(%.1f, %.1f)", number, pos.x(), pos.y())
+            frame = self._last_frame or self._live_frame(quiet=True)
+            image = None
+            crop = None
+            if frame is not None:
+                image = self._local_to_image(frame, pos.x(), pos.y())
+                crop = crop_ball(frame.bgr, image[0], image[1], 16) or crop_patch(frame.bgr, image[0], image[1])
+                self._last_frame = frame
+            entry = {
+                "n": number,
+                "overlay": (round(pos.x(), 1), round(pos.y(), 1)),
+                "image": None if image is None else (round(image[0], 1), round(image[1], 1)),
+                "crop_bgr": crop,
+            }
+            self._manual_balls = [b for b in self._manual_balls if b.get("n") != number]
+            self._manual_balls.append(entry)
+            self.pick_target = None
+            xy = entry["image"] or entry["overlay"]
+            log.info("Debug pick saved ball=%s image=%s", number, xy)
+            self.toast(f"Ball {number} @ image={xy}")
+            if self._debug_visible():
+                self._tick_debug()
+                self._debug_win.record_manual_ball(entry)
+                self._debug_win.raise_()
+            self.update()
+        except Exception as ex:
+            self.pick_target = None
+            log_exc("_commit_debug_ball", ex)
+            self.toast("Ball pick failed · see logs/pool-aim.log")
 
     def _commit_pick(self, pos: QtCore.QPointF):
         key = self.pick_target
@@ -1876,7 +1895,9 @@ def _snap_overlay_to_mirror(overlay: Overlay) -> None:
 
 def main(argv=None) -> None:
     args = parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    from pool_aim.vision.applog import setup as setup_log
+
+    setup_log()
     if args.reset_config:
         import os
         import tempfile
@@ -1889,6 +1910,7 @@ def main(argv=None) -> None:
         mirror_note = start_mirror()
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling, True)
     app = QtWidgets.QApplication(sys.argv[:1])
+    app.setQuitOnLastWindowClosed(False)
     w = Overlay(
         animate=False if args.no_animation else None,
         recording=args.recording,

@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 
 import pytest
@@ -636,3 +637,76 @@ def test_five_images_of_each_ball_in_a_row(tmp_path):
     assert out.stat().st_size > 0
     assert sheet.shape[1] == cell * 16
     assert sheet.shape[0] == header + cell * 5
+
+
+def test_debugsnap_maps_full_and_stripe():
+    from pool_aim.vision.debugsnap import collect_issues, player_kind_from_group
+
+    assert player_kind_from_group("solids") == "full"
+    assert player_kind_from_group("stripes") == "stripe"
+    assert player_kind_from_group("open") == "open"
+    issues = collect_issues(
+        in_game=True,
+        player_kind="stripe",
+        remaining=3,
+        balls=[],
+        corners=[],
+        capture={"age_ms": 2500},
+        cue_count=2,
+    )
+    assert "PlayerKind stripe but 0 stripes on table" in issues
+    assert "two cues" in issues
+    assert "capture age > 2s" in issues
+    assert "need TR and BL (0/2)" in issues
+
+
+def test_debugsnap_ingame_false_on_menu():
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+
+    from pool_aim.vision.debugsnap import build_snapshot
+
+    menu = np.full((500, 900, 3), (50, 40, 30), dtype=np.uint8)
+    cv2.rectangle(menu, (80, 60), (820, 420), (200, 80, 40), -1)
+    snap = build_snapshot(menu, (80.0, 90.0, 820.0, 420.0), player_side="left")
+    assert snap.in_game is False
+    assert snap.scene == "menu"
+    assert snap.player_kind == "open"
+    assert snap.balls == []
+    assert snap.next_shot_trajectories == []
+
+
+def test_applog_setup_writes_file(tmp_path, monkeypatch):
+    from pool_aim.vision import applog
+
+    monkeypatch.setattr(applog, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(applog, "LOG_FILE", tmp_path / "pool-aim.log")
+    applog._configured = False
+    path = applog.setup()
+    assert path == tmp_path / "pool-aim.log"
+    applog.log.info("hello-log")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+    assert "hello-log" in path.read_text(encoding="utf-8")
+
+
+def test_debug_notes_roundtrip(tmp_path, monkeypatch):
+    from pool_aim.vision import debugnotes
+
+    monkeypatch.setattr(debugnotes, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(debugnotes, "NOTES", tmp_path / "debug-notes.jsonl")
+    monkeypatch.setattr(debugnotes, "SHOT_DIR", tmp_path / "debug-notes")
+    path = debugnotes.save_note(
+        "corner should be here",
+        tags=["Corners"],
+        snapshot={"player_kind": "stripe"},
+        cursor={"image": [412, 301], "live": False},
+        issues=["only 3 corners locked"],
+    )
+    assert path.is_file()
+    row = json.loads(path.read_text(encoding="utf-8").strip())
+    assert row["note"] == "corner should be here"
+    assert row["tags"] == ["Corners"]
+    assert row["cursor"]["image"] == [412, 301]
+    assert row["snapshot"]["player_kind"] == "stripe"
+    assert "t" in row

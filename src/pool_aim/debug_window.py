@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt5 import QtCore, QtGui, QtWidgets
+
+log = logging.getLogger("pool_aim")
 
 from pool_aim.vision.debugnotes import save_note
 from pool_aim.vision.debugsnap import DebugSnapshot, empty_snapshot
@@ -122,11 +126,21 @@ class DebugWindow(QtWidgets.QMainWindow):
         self._cursor_label.setText(self._cursor_text())
 
     def _start_ball_pick(self):
-        if self._overlay is None or not hasattr(self._overlay, "start_debug_ball_pick"):
-            return
-        number = int(self._ball_pick.currentData())
-        self._overlay.start_debug_ball_pick(number)
-        self.statusBar().showMessage(f"Click ball {number} on the overlay", 4000)
+        try:
+            if self._overlay is None or not hasattr(self._overlay, "start_debug_ball_pick"):
+                log.warning("Ball pick: overlay missing")
+                return
+            data = self._ball_pick.currentData()
+            number = self._ball_pick.currentIndex() if data is None else int(data)
+            log.info("Ball pick button number=%s", number)
+            self._overlay.start_debug_ball_pick(number)
+            self.raise_()
+            self.statusBar().showMessage(f"Click ball {number} on the overlay (not this window)", 5000)
+        except Exception as ex:
+            from pool_aim.vision.applog import log_exc
+
+            log_exc("_start_ball_pick", ex)
+            self.statusBar().showMessage("Ball pick failed · see logs/pool-aim.log", 5000)
 
     def record_manual_ball(self, entry: dict):
         image = entry.get("image")
