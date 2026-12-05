@@ -104,7 +104,15 @@ python aim.py --reset-config  # ignore the saved settings for this run
 .\.venv\Scripts\python.exe aim.py
 ```
 
-That starts scrcpy if it is not already open, then the overlay. Press **T** and click the four corner pockets (top-left, top-right, bottom-right, bottom-left), then **Space** for three shots. **1 / 2 / 3** switch shots. Shift the pocket keys to drop a ball on a pocket by hand. Your side and an optional window-title hint are in the settings menu.
+That starts a fullscreen, view-only scrcpy window and snaps the overlay onto it. Press **T** and click the four corner pockets (top-left, top-right, bottom-right, bottom-left), then **Space** for three shots. **1 / 2 / 3** switch shots. Shift the pocket keys to drop a ball on a pocket by hand. Your side and an optional window-title hint are in the settings menu.
+
+To collect ball sprites for the template bank, play with `--recording` (2 frames per second under `recordings/`), then:
+
+```powershell
+.\.venv\Scripts\python.exe tools\presort_balls.py recordings\<session>
+```
+
+Move wrong crops in `dataset/review/` with File Explorer, rename the folder to `dataset/reviewed`, and restart the overlay. Check accuracy with `tools\eval_catalog.py`.
 
 ## Controls
 

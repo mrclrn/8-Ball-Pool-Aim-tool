@@ -5,6 +5,11 @@ from pool_aim import geometry as g
 RECT = (0.0, 0.0, 200.0, 100.0)
 
 
+def test_rect_from_diagonal_tr_bl():
+    rect = g.rect_from_diagonal((210.0, 22.0), (12.0, 118.0))
+    assert rect == (12.0, 22.0, 210.0, 118.0)
+
+
 def test_rect_from_corners_averages_rails():
     rect = g.rect_from_corners((10.0, 20.0), (210.0, 22.0), (208.0, 120.0), (12.0, 118.0))
     assert math.isclose(rect[0], 11.0)

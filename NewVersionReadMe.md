@@ -39,11 +39,13 @@ Two windows: the phone mirror, and this overlay on top of it.
 .\.venv\Scripts\python.exe aim.py
 ```
 
-That one command starts scrcpy when it is not already open, then the overlay. `.\Start-PoolAim.ps1` does the same thing.
+That one command starts fullscreen view-only scrcpy, then snaps the overlay onto it. `.\Start-PoolAim.ps1` does the same thing.
 
-1. Put the game in landscape, windowed (not exclusive fullscreen).
+1. Put the game in landscape. The mirror opens fullscreen; play on the phone.
 2. Press **T**, then click the four corner pockets (top-left, top-right, bottom-right, bottom-left). Press **Space** for a shot: a line from the cue ball through a crosshair, and pocket lines meeting just inside the target pocket.
 3. Press **1**, **2**, or **3** to switch shots. Press **Space** again after the balls move. Press **T** again if the table outline drifts.
+
+Record two games for the ball catalog with `.\.venv\Scripts\python.exe aim.py --recording`, then `python tools\presort_balls.py recordings\<session>`. Review `dataset/review/`, rename it to `dataset/reviewed`, and restart.
 
 The overlay flashes away during the scan so its own white pocket rings are not mistaken for the holes.
 

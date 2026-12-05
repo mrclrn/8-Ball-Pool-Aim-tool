@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pool_aim.geometry import Point, Rect
-from pool_aim.vision.balls import Ball, detect_balls
-from pool_aim.vision.hud import read_group
+from pool_aim.vision.balls import Ball, detect_balls, fit_to_hud
+from pool_aim.vision.hud import read_hud
 from pool_aim.vision.table import detect_table
 
 
@@ -24,7 +24,10 @@ def analyze(bgr, player_side: str = "left") -> Scan:
     if table is None:
         return Scan(None, [], "open", None)
     balls = detect_balls(bgr, table)
-    group = read_group(bgr, table, "right" if player_side == "right" else "left")
-    cue_ball = next((b for b in balls if b.kind == "cue"), None)
+    hud = read_hud(bgr, table, "right" if player_side == "right" else "left")
+    balls = fit_to_hud(balls, hud.expected_solids, hud.expected_stripes, bgr)
+    group = hud.group
+    cues = [b for b in balls if b.kind == "cue"]
+    cue_ball = max(cues, key=lambda b: b.r) if cues else None
     cue = None if cue_ball is None else (cue_ball.x, cue_ball.y)
     return Scan(table, balls, group, cue)

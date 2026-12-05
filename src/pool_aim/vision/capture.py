@@ -79,7 +79,7 @@ def start_mirror() -> str | None:
     if not scrcpy:
         return "scrcpy was not found on PATH"
     # --stay-awake needs control; it cannot be combined with --no-control.
-    command = [scrcpy, "--no-control", "--pause-on-exit=false"]
+    command = [scrcpy, "--no-control", "--pause-on-exit=false", "--fullscreen"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log_path = _scrcpy_log_path()
     try:

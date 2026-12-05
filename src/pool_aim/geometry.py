@@ -30,6 +30,13 @@ def rect_from_corners(tl: Point, tr: Point, br: Point, bl: Point) -> Rect:
     return (left, top, right, bottom)
 
 
+def rect_from_diagonal(a: Point, b: Point) -> Rect:
+    """Axis-aligned rectangle from two opposite corners (TR+BL or TL+BR)."""
+    left, right = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+    top, bottom = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
+    return (left, top, right, bottom)
+
+
 def pocket_centers(rect: Rect) -> list[Point]:
     left, top, right, bottom = rect
     mid = (left + right) / 2

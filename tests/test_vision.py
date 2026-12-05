@@ -5,7 +5,7 @@ import math
 import pytest
 
 from pool_aim import geometry as g
-from pool_aim.vision.balls import Ball, classify_fracs, classify_ring, detect_cue, _overlaps
+from pool_aim.vision.balls import Ball, classify_fracs, classify_ring, detect_cue, is_break_rack, _overlaps
 from pool_aim.vision.capture import Frame, is_scrcpy_host, window_score
 from pool_aim.vision.hud import group_from_kinds, read_hud
 from pool_aim.vision.shots import legal_balls, top_shots
@@ -445,6 +445,29 @@ def test_last_recording_black_table_is_game_shop_is_menu():
     if shop.is_file():
         assert not is_game_frame(cv2.imread(str(shop)))
         assert scene(cv2.imread(str(shop))) == "menu"
+
+
+def test_break_rack_is_the_starting_triangle_not_open_play():
+    cv2 = pytest.importorskip("cv2")
+    from pathlib import Path
+
+    from pool_aim.vision.table import detect_table
+
+    blue = Path(__file__).resolve().parents[1] / "recordings" / "20261203-171944" / "frames"
+    black = Path(__file__).resolve().parents[1] / "recordings" / "20261203-181605" / "frames"
+    rack = blue / "000102.jpg"
+    after = blue / "000173.jpg"
+    stripes = black / "000146.jpg"
+    if not rack.is_file():
+        pytest.skip("rack recording missing")
+    rack_img = cv2.imread(str(rack))
+    assert is_break_rack(rack_img, detect_table(rack_img))
+    if after.is_file():
+        after_img = cv2.imread(str(after))
+        assert not is_break_rack(after_img, detect_table(after_img))
+    if stripes.is_file():
+        stripes_img = cv2.imread(str(stripes))
+        assert not is_break_rack(stripes_img, detect_table(stripes_img))
 
 
 def test_synthetic_table_image_fits_pockets():

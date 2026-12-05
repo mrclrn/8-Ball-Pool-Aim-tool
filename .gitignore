@@ -12,3 +12,6 @@ config.json
 .env
 .DS_Store
 logs/
+recordings/
+dataset/review/
+.pytest-tmp/

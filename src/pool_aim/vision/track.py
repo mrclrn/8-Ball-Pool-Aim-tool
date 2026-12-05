@@ -6,6 +6,87 @@ MIN_SCORE = 0.55
 DEFAULT_PATCH = 48
 
 
+def pick_labelled_cue(balls, last_xy: tuple[float, float] | None = None):
+    """Exactly one labelled cue, else the one nearest last C, else None."""
+    import math
+
+    cues = [b for b in balls if getattr(b, "kind", "") == "cue"]
+    if not cues:
+        return None
+    if len(cues) == 1 or last_xy is None:
+        return cues[0]
+    lx, ly = last_xy
+    return min(cues, key=lambda b: math.hypot(b.x - lx, b.y - ly))
+
+
+def follow_cue_ball(
+    balls,
+    last_xy: tuple[float, float],
+    max_dist: float,
+    want_kind: str = "cue",
+):
+    """Nearest ball to ``last_xy`` that can still be the clicked cue.
+
+    Solids, stripes and the 8 are ignored when the sample was the cue: a green 6
+    must not steal the lock, even if it is closer than a missed white ball.
+    """
+    import math
+
+    lx, ly = last_xy
+    forbidden = frozenset({"solid", "stripe", "eight"}) if want_kind in {"cue", "unknown"} else frozenset()
+    best = None
+    best_d = float(max_dist)
+    for ball in balls:
+        if getattr(ball, "kind", "") in forbidden:
+            continue
+        d = math.hypot(ball.x - lx, ball.y - ly)
+        if d <= best_d:
+            best_d = d
+            best = ball
+    return best
+
+
+def nearest_index(points: list[tuple[float, float]], x: float, y: float, max_dist: float) -> int | None:
+    """Index of the closest point, or ``None`` if all are farther than ``max_dist``."""
+    import math
+
+    best_i: int | None = None
+    best_d = float(max_dist)
+    for i, (px, py) in enumerate(points):
+        d = math.hypot(px - x, py - y)
+        if d <= best_d:
+            best_d = d
+            best_i = i
+    return best_i
+
+
+def match_tracks(
+    previous: list[tuple[int, float, float]],
+    observed: list[tuple[float, float]],
+    max_dist: float,
+) -> dict[int, int]:
+    """Greedy id → observed-index links for balls that did not jump farther than ``max_dist``."""
+    import math
+
+    pairs: list[tuple[float, int, int]] = []
+    for pi, (_tid, px, py) in enumerate(previous):
+        for oi, (ox, oy) in enumerate(observed):
+            d = math.hypot(ox - px, oy - py)
+            if d <= max_dist:
+                pairs.append((d, pi, oi))
+    pairs.sort()
+    used_prev: set[int] = set()
+    used_obs: set[int] = set()
+    linked: dict[int, int] = {}
+    for _d, pi, oi in pairs:
+        if pi in used_prev or oi in used_obs:
+            continue
+        used_prev.add(pi)
+        used_obs.add(oi)
+        linked[previous[pi][0]] = oi
+    return linked
+
+
 def crop_patch(bgr, x: float, y: float, size: int = DEFAULT_PATCH):
     """Return a square BGR crop centred on ``(x, y)``, clamped to the image."""
     _cv2, np = _cv()

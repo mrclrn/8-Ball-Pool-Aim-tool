@@ -42,6 +42,60 @@ def merge_blobs(blobs: Sequence[Blob], factor: float = 0.75) -> list[Blob]:
     return kept
 
 
+def fit_pocket_grid(blobs: Sequence[Blob]) -> dict[str, Point] | None:
+    """Fit a 2×3 pocket grid when extra HUD / tray circles confuse rail pairing.
+
+    Accepts 5 or 6 of the six slots (missing mid-rail hole is filled in).
+    """
+    pts = [(b[0], b[1]) for b in blobs]
+    if len(pts) < 5:
+        return None
+    best: tuple[float, dict[str, Point]] | None = None
+    for i, (x0, y0) in enumerate(pts):
+        for x1, y1 in pts[i + 1 :]:
+            left, right = min(x0, x1), max(x0, x1)
+            top, bot = min(y0, y1), max(y0, y1)
+            width, height = right - left, bot - top
+            if height < 80 or width < 160:
+                continue
+            if not 1.5 <= (width / height) <= 2.55:
+                continue
+            slots = {
+                "tl": (left, top),
+                "tm": ((left + right) / 2.0, top),
+                "tr": (right, top),
+                "bl": (left, bot),
+                "bm": ((left + right) / 2.0, bot),
+                "br": (right, bot),
+            }
+            matched: dict[str, Point] = {}
+            used: set[int] = set()
+            tol = max(18.0, width * 0.07)
+            for key, (sx, sy) in slots.items():
+                best_j = None
+                best_d = tol
+                for j, (px, py) in enumerate(pts):
+                    if j in used:
+                        continue
+                    dist = math.hypot(px - sx, py - sy)
+                    if dist < best_d:
+                        best_d = dist
+                        best_j = j
+                if best_j is None:
+                    continue
+                used.add(best_j)
+                matched[key] = pts[best_j]
+            if len(matched) < 5:
+                continue
+            for key, slot in slots.items():
+                if key not in matched:
+                    matched[key] = slot
+            score = width * len(matched)
+            if best is None or score > best[0]:
+                best = (score, matched)
+    return None if best is None else best[1]
+
+
 def select_pockets(blobs: Sequence[Blob]) -> dict[str, Point] | None:
     """Choose the six blobs that best match a pool table, or ``None``.
 
@@ -54,12 +108,33 @@ def select_pockets(blobs: Sequence[Blob]) -> dict[str, Point] | None:
     return _pair_rails([(b[0], b[1]) for b in merged])
 
 
+def is_game_frame(bgr) -> bool:
+    """True when the six pocket holes of a pool table are visible.
+
+    Menus, loading screens, and shop UI do not have that 2×3 hole layout.
+    """
+    return detect_table(bgr) is not None
+
+
+def scene(bgr) -> str:
+    """``game`` if the table is on screen, else ``menu``."""
+    return "game" if is_game_frame(bgr) else "menu"
+
+
 def detect_table(bgr) -> Rect | None:
     """Return the playable rectangle in image pixels, or ``None`` if the six holes are not clear."""
     cv2, np = _cv()
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    blobs = dark_blobs(gray, cv2, np)
-    ordered = select_pockets(blobs)
+    dark = dark_blobs(gray, cv2, np)
+    rails = rail_holes(bgr, cv2, np)
+    reds = red_pocket_holes(bgr, cv2, np)
+    combined = merge_blobs(dark + rails + reds, factor=1.2)
+    ordered = (
+        select_pockets(dark)
+        or select_pockets(rails)
+        or select_pockets(combined)
+        or fit_pocket_grid(combined)
+    )
     if ordered is None:
         return None
     rect = rect_from_pockets(ordered)
@@ -69,7 +144,114 @@ def detect_table(bgr) -> Rect | None:
         return None
     if left < -5 or top < -5 or right > width + 5 or bottom > height + 5:
         return None
+    if not _felt_playfield(bgr, rect, np):
+        return None
     return rect
+
+
+def rail_holes(bgr, cv2, np) -> list[Blob]:
+    """Dark circles with a brighter rail ring — works on black felt and red called-pockets."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape[:2]
+    min_r = max(6, int(width * 0.007))
+    max_r = max(min_r + 4, int(width * 0.024))
+    inv = cv2.GaussianBlur(255 - gray, (7, 7), 0)
+    circles = cv2.HoughCircles(
+        inv,
+        cv2.HOUGH_GRADIENT,
+        dp=1.2,
+        minDist=max(48.0, width * 0.07),
+        param1=80,
+        param2=13,
+        minRadius=min_r,
+        maxRadius=max_r,
+    )
+    if circles is None:
+        return []
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    blobs: list[Blob] = []
+    for x, y, radius in circles[0]:
+        ix, iy, ir = int(round(float(x))), int(round(float(y))), int(round(float(radius)))
+        if ir <= 2 or not (ir < ix < width - ir and ir < iy < height - ir):
+            continue
+        if iy < height * 0.18 or ix > width * 0.84:
+            continue
+        center = float(gray[iy, ix])
+        if center > 70:
+            continue
+        yy, xx = np.ogrid[-ir * 2 : ir * 2 + 1, -ir * 2 : ir * 2 + 1]
+        dist2 = yy * yy + xx * xx
+        y0, x0 = iy - ir * 2, ix - ir * 2
+        y1, x1 = y0 + dist2.shape[0], x0 + dist2.shape[1]
+        gy0, gx0 = max(0, y0), max(0, x0)
+        gy1, gx1 = min(height, y1), min(width, x1)
+        patch = gray[gy0:gy1, gx0:gx1]
+        ring_mask = dist2[gy0 - y0 : gy1 - y0, gx0 - x0 : gx1 - x0]
+        ring = (ring_mask >= (ir * 1.15) ** 2) & (ring_mask <= (ir * 1.85) ** 2)
+        if int(ring.sum()) < 8:
+            continue
+        ring_val = float(patch[ring].mean())
+        contrast = ring_val - center
+        hue = hsv[gy0:gy1, gx0:gx1, 0][ring]
+        sat = hsv[gy0:gy1, gx0:gx1, 1][ring]
+        red = float((((hue < 8) | (hue > 170)) & (sat > 80)).mean()) if hue.size else 0.0
+        if contrast < 18 and red < 0.18:
+            continue
+        blobs.append((float(ix), float(iy), float(ir)))
+    return blobs
+
+
+def red_pocket_holes(bgr, cv2, np) -> list[Blob]:
+    """Called-pocket red rings: a dark hole with a saturated red annulus."""
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape[:2]
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    red = (((hue < 12) | (hue > 168)) & (sat > 90) & (val > 45)).astype(np.uint8) * 255
+    red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    found, _hier = cv2.findContours(red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_r = max(6.0, width * 0.008)
+    max_r = width * 0.03
+    blobs: list[Blob] = []
+    for contour in found:
+        area = float(cv2.contourArea(contour))
+        if area < 40:
+            continue
+        peri = float(cv2.arcLength(contour, True)) or 1.0
+        circularity = 4.0 * math.pi * area / (peri * peri)
+        if circularity < 0.35:
+            continue
+        (x, y), radius = cv2.minEnclosingCircle(contour)
+        if radius < min_r or radius > max_r:
+            continue
+        ix, iy = int(round(float(x))), int(round(float(y)))
+        if not (0 <= ix < width and 0 <= iy < height):
+            continue
+        if iy < height * 0.18 or ix > width * 0.84:
+            continue
+        if float(gray[iy, ix]) > 80:
+            continue
+        if int(red[iy, ix]) > 0:
+            continue
+        blobs.append((float(ix), float(iy), float(radius)))
+    return blobs
+
+
+def _felt_playfield(bgr, rect: Rect, np) -> bool:
+    """Most of the inner rectangle should match one cloth colour (not a shop menu)."""
+    left, top, right, bottom = rect
+    width, height = right - left, bottom - top
+    x0, x1 = int(left + width * 0.08), int(right - width * 0.08)
+    y0, y1 = int(top + height * 0.12), int(bottom - height * 0.12)
+    if x1 - x0 < 40 or y1 - y0 < 30:
+        return False
+    crop = bgr[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)]
+    if crop.size == 0:
+        return False
+    flat = crop.reshape(-1, 3).astype("float32")
+    felt = np.median(flat, axis=0)
+    dist = np.linalg.norm(flat - felt, axis=1)
+    return float((dist < 38).mean()) >= 0.28
 
 
 def dark_blobs(gray, cv2, np) -> list[Blob]:
